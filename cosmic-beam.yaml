@@ -1,5 +1,5 @@
 # Blumfeldt (Klarstein) Cosmic Beam (non-smart, display board "ZD-90F") -> ESPHome thermostat
-# Version 2.1 - board: ESP32-C3 Super Mini
+# Version 2.2 - board: ESP32-C3 Super Mini
 # Full guide, wiring and safety notes: README.md
 #
 # Wiring summary (one U1 leg cut - see README, Step 4):
@@ -25,10 +25,11 @@ substitutions:
   # 2.35-2.41 kW on two units).
   power_high_w: "2380"
 
-  # Power level "Low": the power board has ONE on/off relay, so Low pulses it:
-  # on for low_on_time, off for low_off_time (150s / 150s = half power on average).
-  low_on_time: 150s
-  low_off_time: 150s
+  # Power level "Low": the power board has ONE on/off relay, so Low pulses it.
+  # The on and off times are set in Home Assistant ("Low: on time" / "Low: off time",
+  # minutes). These are only the starting values for a new device.
+  low_on_min: "2.5"
+  low_off_min: "2.5"
 
   # Original remote, NEC protocol. Capture the other buttons in Setup mode (README Step 3).
   # 0x0000 = not captured yet; the features that need that code stay off.
@@ -45,7 +46,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: brs-smart-home.cosmic-beam
-    version: "2.1"
+    version: "2.2"
   on_boot:
     - priority: 800
       then:
@@ -317,6 +318,36 @@ select:
           then:
             - script.execute: low_pulse
 
+# ---------- Low cycle times (set in Home Assistant) ----------
+number:
+  - platform: template
+    id: low_on_min
+    name: "Low: on time"
+    icon: mdi:timer-play-outline
+    entity_category: config
+    unit_of_measurement: min
+    min_value: 0.5
+    max_value: 15
+    step: 0.5
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: ${low_on_min}
+
+  - platform: template
+    id: low_off_min
+    name: "Low: off time"
+    icon: mdi:timer-pause-outline
+    entity_category: config
+    unit_of_measurement: min
+    min_value: 0.5
+    max_value: 15
+    step: 0.5
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: ${low_off_min}
+
 # ---------- Switches ----------
 switch:
   # Setup mode: no relay switching by the thermostat, no codes sent on its own.
@@ -453,7 +484,7 @@ script:
           }
           id(heater_power).update();
 
-  # Power level Low: pulse the only relay (on low_on_time, off low_off_time)
+  # Power level Low: pulse the only relay ("Low: on time" on, "Low: off time" off)
   - id: low_pulse
     mode: restart
     then:
@@ -465,12 +496,12 @@ script:
                 id: pulse_on
                 value: 'true'
             - script.execute: apply_relays
-            - delay: ${low_on_time}
+            - delay: !lambda 'return (uint32_t) (id(low_on_min).state * 60000.0f);'
             - globals.set:
                 id: pulse_on
                 value: 'false'
             - script.execute: apply_relays
-            - delay: ${low_off_time}
+            - delay: !lambda 'return (uint32_t) (id(low_off_min).state * 60000.0f);'
       - globals.set:
           id: pulse_on
           value: 'true'

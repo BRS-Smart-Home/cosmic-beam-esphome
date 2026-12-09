@@ -1,6 +1,6 @@
 # Blumfeldt (Klarstein) Cosmic Beam → ESPHome smart heater
 
-**Version 2.1** (draft, tested on the second heater in Setup mode) · [Version history](#version-history)
+**Version 2.2** (draft, tested on the second heater in Setup mode) · [Version history](#version-history)
 
 Turn the **non-smart** (remote-only) Blumfeldt (Klarstein) Cosmic Beam infrared heater into a local
 Home Assistant thermostat with an **ESP32-C3 Super Mini** and ESPHome. No cloud, no Tuya.
@@ -517,10 +517,12 @@ thermostat's target.
 
 - **Power level** (`select`, High / Low) is remembered across reboots.
 - **High:** the relay follows the thermostat.
-- **Low:** while the thermostat wants heat, the relay is on for `low_on_time` and off for
-  `low_off_time` (default 150 s / 150 s → half power on average). The panel heats in
-  full-power bursts; the relay (30 A) switches 12 times an hour. Change both times in the
-  substitutions to set another share (e.g. 100 s / 200 s ≈ one third).
+- **Low:** while the thermostat wants heat, the relay is on for **Low: on time** and off for
+  **Low: off time**. Both are settings on the device page in Home Assistant (minutes,
+  0.5–15, remembered across reboots; default 2.5 / 2.5 → half power on average). The panel
+  heats in full-power bursts; with 2.5 / 2.5 the relay (30 A) switches 12 times an hour.
+  Other shares: 2 / 4 ≈ one third, 4 / 2 ≈ two thirds. A new value applies from the next
+  on/off step.
 - **Power (estimated)** is `power_high_w` while the relay is on, 0 W otherwise.
   **Energy (estimated)** integrates it (kWh, `total_increasing`) and can go straight into
   the Home Assistant **Energy dashboard** as an individual device. Set `power_high_w` to
@@ -623,7 +625,8 @@ wire from the U1 leg to the R16 pad.
 
 | Version | Date | Changes |
 |---|---|---|
-| **2.1** (draft) | Dec 2026 | Corrected after measuring the second heater: the power board has **one relay**; the yellow wire (Q5/R15) is the **buzzer**, not a low-power relay. Second relay, GPIO4, GPIO1 and `low_power_relays` removed; the R15 leg stays connected so U1 keeps beeping. **Low** now pulses the relay (`low_on_time` / `low_off_time`). Read-back divider 470 Ω / 910 Ω (any ~1:2 pair), 1 s debounce on U1's leg. Quiet `setup_guard`. README: power board parts, captured remote codes. |
+| **2.2** (draft) | Dec 2026 | **Low: on time** / **Low: off time** are now settings in Home Assistant (minutes, remembered) instead of substitutions. |
+| **2.1** (draft) | Dec 2026 | Corrected after measuring the second heater: the power board has **one relay**; the yellow wire (Q5/R15) is the **buzzer**, not a low-power relay. Second relay, GPIO4, GPIO1 and `low_power_relays` removed; the R15 leg stays connected so U1 keeps beeping. **Low** now pulses the relay. Read-back divider 470 Ω / 910 Ω (any ~1:2 pair), 1 s debounce on U1's leg. Quiet `setup_guard`. README: power board parts, captured remote codes. |
 | **2.0** (draft) | Dec 2026 | Second heater build. **Reads U1's relay legs** (10k/15k dividers on GPIO10 / GPIO1) instead of remembering the display state: no stored belief, no resync needed, a restart can't invert the display. **Low power**: second relay (yellow, Q5/R15) on GPIO4, `Power level` High/Low, `low_power_relays` for the two possible power-board designs, second relay only switched without load. **Setup mode** (new devices): listen-only, remote code capture (`dump: nec`), relay tests with auto-off. Optional **follow the original remote**. U1 set temperature to max (button, optional after power cuts). **Estimated power / energy** sensors. ESP chip temperature with 90 °C cutoff. `project` version shown in Home Assistant, restart button. Old config kept as `cosmic-beam-v1.yaml`. |
 | **1.0** | Nov 2026 | First build (living-room heater). One cut (R16 leg), main relay on GPIO5, NTC on GPIO3, display kept in step by sending the power code and remembering U1's state (`Display: resync` button), safety logic (boot Off with remembered target, 3 h limit, sensor fault, HA unreachable). |
 
