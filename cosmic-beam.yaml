@@ -1,15 +1,21 @@
 # Blumfeldt (Klarstein) Cosmic Beam (non-smart, display board "ZD-90F") -> ESPHome thermostat
-# Board: ESP32-C3 Super Mini
+# Version 2.0 - board: ESP32-C3 Super Mini
 # Full guide, wiring and safety notes: README.md
 #
-# Wiring summary (see README for the trace cut on R16):
-#   VDD (+5 V)            -> 5V        VSS (GND) -> G
-#   R16, U1-side pad      -> GPIO5     heater relay via Q6 (white wire)
-#   NTC upper pin (by C5) -> GPIO3     heater's own room sensor (listen only)
-#   IR receiver OUT       -> GPIO6     inject remote code into U1 (display sync)
-#   IR receiver OUT       -> GPIO7     listen for real remote presses (optional)
+# Wiring summary (two U1 legs cut - see README, Step 4):
+#   VDD (+5 V)                        -> 5V        VSS (GND) -> G
+#   R16, U1-side pad                  -> GPIO5     main relay (white wire) via Q6     + 10k GPIO5 -> G
+#   R15, U1-side pad                  -> GPIO4     second relay (yellow wire) via Q5  + 10k GPIO4 -> G
+#   cut U1 leg that fed R16           -> 10k -> GPIO10, 15k GPIO10 -> G   U1 "heat" output (read only)
+#   cut U1 leg that fed R15           -> 10k -> GPIO1,  15k GPIO1  -> G   U1 "low" output (read only)
+#   NTC upper pin (next to C5)        -> GPIO3     heater's own room sensor (listen only)
+#   IR receiver OUT                   -> GPIO6     send remote codes into U1
+#   IR receiver OUT                   -> GPIO7     listen / capture remote codes
 #
 # NEVER connect USB to the ESP while the heater is plugged into the mains.
+#
+# A new device starts in SETUP MODE: the ESP never switches a relay or sends a code on its
+# own. Do the setup checks in README Steps 3-5, then switch "Setup mode" off in Home Assistant.
 
 substitutions:
   name: cosmic-beam          # hostname: lowercase, digits, hyphens
@@ -17,28 +23,46 @@ substitutions:
   # Optional: a Home Assistant temperature sensor, shown alongside (not used for control)
   room_sensor: sensor.replace_me
 
+  # How LOW power is made on the power board (found in Setup mode, README Step 3):
+  #   both   = main + second relay on  (second relay takes half the power away)
+  #   second = second relay alone      (second relay feeds a half-power path)
+  # HIGH is always the main relay alone.
+  low_power_relays: both
+
+  # Nominal power for the estimated power / energy sensors. HIGH measured on the first
+  # unit with a smart plug (2.35-2.41 kW); LOW is half on the data sheet. Measure yours.
+  power_high_w: "2380"
+  power_low_w: "1190"
+
+  # Original remote, NEC protocol. Capture the other buttons in Setup mode (README Step 3).
+  # 0x0000 = not captured yet; the features that need that code stay off.
+  ir_address: "0xFF00"
+  ir_power: "0xAD52"      # ON/OFF (toggle)
+  ir_level: "0x0000"      # HIGH/LOW (toggle)
+  ir_set: "0x0000"        # SET
+  ir_up: "0x0000"         # UP
+  # Push U1's own set temperature to the maximum after every real power cut. Only needed
+  # if U1 forgets it (README Step 3). Needs ir_set and ir_up.
+  u1_set_max_at_power_on: "false"
+
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
+  project:
+    name: brs-smart-home.cosmic-beam
+    version: "2.0"
   on_boot:
     - priority: 800
       then:
         - output.turn_off: out_main
+        - output.turn_off: out_second
     - priority: -100
       then:
         - delay: 5s
-        # Real mains power-on -> U1 also restarted in standby.
-        # (A brownout or software restart only resets the ESP, so keep the stored state.)
-        - lambda: |-
-            std::string r = id(reset_reason).state;
-            std::transform(r.begin(), r.end(), r.begin(), ::tolower);
-            if (r.find("power on") != std::string::npos) {
-              id(u1_on) = false;
-            }
         - logger.log:
             level: INFO
-            format: "DISPLAY: boot, reset reason '%s', screen assumed %s"
-            args: [ 'id(reset_reason).state.c_str()', 'id(u1_on) ? "ON" : "OFF"' ]
+            format: "BOOT: reset reason '%s', low_power_relays=%s, setup mode %s"
+            args: [ 'id(reset_reason).state.c_str()', '"${low_power_relays}"', 'id(setup_mode).state ? "ON" : "off"' ]
         # Always start OFF, but with the last target temperature
         - climate.control:
             id: heater
@@ -47,7 +71,23 @@ esphome:
         - globals.set:
             id: restore_done
             value: 'true'
-        - script.execute: sync_display
+        # Optional: re-push U1's set temperature after a real mains power-on
+        - if:
+            condition:
+              lambda: |-
+                std::string r = id(reset_reason).state;
+                std::transform(r.begin(), r.end(), r.begin(), ::tolower);
+                return ${u1_set_max_at_power_on} && !id(setup_mode).state
+                       && r.find("power on") != std::string::npos;
+            then:
+              - script.execute:
+                  id: tx_code
+                  command: !lambda 'return ${ir_power};'
+              - script.wait: tx_code
+              - delay: 2s
+              - script.execute: u1_set_max
+              - script.wait: u1_set_max
+        - script.execute: request_sync
 
 esp32:
   variant: esp32c3
@@ -58,11 +98,6 @@ esp32:
 logger:
 
 debug:
-
-# Save state (display state, target temperature) to flash immediately, not once a minute.
-# Otherwise a restart shortly after a switch restores a stale display state.
-preferences:
-  flash_write_interval: 0s
 
 api:
   id: api_server
@@ -84,18 +119,41 @@ captive_portal:
 
 # ---------- State ----------
 globals:
-  - id: u1_on            # does U1 (the display) currently think it is ON?
-    type: bool
-    restore_value: true
-    initial_value: 'false'
-  - id: self_tx          # true while the ESP itself is sending (ignore its own echo)
-    type: bool
-    initial_value: 'false'
   - id: saved_target     # last target temperature, kept across reboots / power cuts
     type: float
     restore_value: true
     initial_value: '20.0'
-  - id: restore_done     # don't save until the stored target has been restored at boot
+  - id: restore_done     # boot finished (stored target restored, safe to act)
+    type: bool
+    initial_value: 'false'
+  - id: heat_demand      # thermostat wants heat
+    type: bool
+    initial_value: 'false'
+  - id: want_low         # power level chosen in HA: true = LOW
+    type: bool
+    initial_value: 'false'
+  - id: main_is_on       # what the ESP drives right now
+    type: bool
+    initial_value: 'false'
+  - id: second_is_on
+    type: bool
+    initial_value: 'false'
+  - id: target_main      # what apply_relays is moving towards
+    type: bool
+    initial_value: 'false'
+  - id: target_second
+    type: bool
+    initial_value: 'false'
+  - id: ir_busy          # the ESP is talking to U1 - ignore U1 output changes meanwhile
+    type: bool
+    initial_value: 'false'
+  - id: last_tx_ms       # time of the last code sent to U1
+    type: uint32_t
+    initial_value: '0'
+  - id: sync_blocked     # U1 did not follow a code - stop sending until something changes
+    type: bool
+    initial_value: 'false'
+  - id: last_mode_heat   # to notice a real mode change
     type: bool
     initial_value: 'false'
 
@@ -105,11 +163,53 @@ text_sensor:
       id: reset_reason
       name: "Reset reason"
 
-# ---------- Output: Q6 / white wire = heater relay (via R16) ----------
+# ---------- Outputs: relays on the power board, via Q6 (R16) and Q5 (R15) ----------
 output:
   - platform: gpio
-    id: out_main
+    id: out_main         # white wire
     pin: GPIO5
+  - platform: gpio
+    id: out_second       # yellow wire
+    pin: GPIO4
+
+# ---------- U1 relay outputs (the lifted legs), read through 10k/15k dividers ----------
+binary_sensor:
+  - platform: gpio
+    id: u1_main
+    name: "U1 heat output"
+    entity_category: diagnostic
+    pin:
+      number: GPIO10
+      mode:
+        input: true      # external 15k pull-down
+    filters:
+      - delayed_on_off: 100ms
+    on_state:
+      - script.execute: u1_changed
+
+  - platform: gpio
+    id: u1_second
+    name: "U1 low output"
+    entity_category: diagnostic
+    pin:
+      number: GPIO1
+      mode:
+        input: true      # external 15k pull-down
+    filters:
+      - delayed_on_off: 100ms
+    on_state:
+      - script.execute: u1_changed
+
+  - platform: template
+    name: "Heating"
+    device_class: heat
+    lambda: 'return id(main_is_on) || id(second_is_on);'
+
+  - platform: template
+    name: "U1 sync problem"
+    device_class: problem
+    entity_category: diagnostic
+    lambda: 'return id(sync_blocked);'
 
 # ---------- IR into U1 (GPIO6 and GPIO7 both on the IR receiver OUT leg) ----------
 remote_receiver:
@@ -119,17 +219,7 @@ remote_receiver:
     mode:
       input: true
       pullup: false
-  on_nec:
-    then:
-      - if:
-          condition:
-            lambda: 'return x.address == 0xFF00 && x.command == 0xAD52 && !id(self_tx);'
-          then:
-            - lambda: 'id(u1_on) = !id(u1_on);'   # a real remote toggled the display
-            - logger.log:
-                level: INFO
-                format: "DISPLAY: remote press heard -> screen now %s"
-                args: [ 'id(u1_on) ? "ON" : "OFF"' ]
+  dump: nec              # remote presses (and the ESP's own codes) show up in the log
 
 remote_transmitter:
   id: ir_tx
@@ -141,7 +231,7 @@ remote_transmitter:
       open_drain: true
   carrier_duty_percent: 100%
 
-# ---------- Temperature ----------
+# ---------- Sensors ----------
 sensor:
   # Optional Home Assistant sensor, display only (delete this block if unused)
   - platform: homeassistant
@@ -149,10 +239,25 @@ sensor:
     name: "Room temperature (HA)"
     entity_id: ${room_sensor}
 
-  # Wi-Fi signal strength - useful because the metal chassis shields the antenna
+  # Wi-Fi signal strength - the metal chassis shields the antenna
   - platform: wifi_signal
     name: "WiFi signal"
     update_interval: 60s
+
+  # The ESP sits inside a heater: watch its own temperature
+  - platform: internal_temperature
+    name: "ESP temperature"
+    entity_category: diagnostic
+    update_interval: 60s
+    on_value_range:
+      - above: 90.0
+        then:
+          - climate.control:
+              id: heater
+              mode: "OFF"
+          - logger.log:
+              level: WARN
+              format: "ESP chip above 90 C - heater forced OFF. Move the board away from the element."
 
   # Heater's own NTC: 5 V -> NTC -> GPIO3 -> R10 (10k) -> GND
   - platform: adc
@@ -183,7 +288,7 @@ sensor:
     filters:
       - delta: 0.1
     on_value:
-      # Sensor fault, or ADC at its ~32 C limit -> force OFF
+      # Sensor fault, or ADC at its ~32 C limit -> force OFF (also ends relay tests)
       - if:
           condition:
             lambda: 'return isnan(x) || x < 0.0 || x > 31.5;'
@@ -191,7 +296,136 @@ sensor:
             - climate.control:
                 id: heater
                 mode: "OFF"
+            - switch.turn_off: test_main
+            - switch.turn_off: test_second
             - logger.log: "Heater sensor fault or at limit - heater forced OFF"
+
+  # Estimated power from the relay state (no current sensor on the board)
+  - platform: template
+    id: heater_power
+    name: "Power (estimated)"
+    unit_of_measurement: W
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      if (id(setup_mode).state) return 0.0f;
+      if (!id(main_is_on) && !id(second_is_on)) return 0.0f;
+      return id(second_is_on) ? (float) ${power_low_w} : (float) ${power_high_w};
+
+  - platform: integration
+    name: "Energy (estimated)"
+    sensor: heater_power
+    time_unit: h
+    integration_method: left   # power is a step signal, published on every relay change
+    restore: false             # HA handles the reset after a reboot (total_increasing)
+    unit_of_measurement: kWh
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+# ---------- Power level ----------
+select:
+  - platform: template
+    id: power_level
+    name: "Power level"
+    icon: mdi:fire
+    options: ["High", "Low"]
+    initial_option: "High"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - lambda: |-
+          bool low = (i == 1);
+          if (low != id(want_low)) id(sync_blocked) = false;
+          id(want_low) = low;
+      - script.execute: apply_relays
+      - script.execute: request_sync
+
+# ---------- Switches ----------
+switch:
+  # Setup mode: no relay switching by the thermostat, no codes sent on its own.
+  # ON for a newly flashed device. Relay tests only work here.
+  - platform: template
+    id: setup_mode
+    name: "Setup mode"
+    icon: mdi:wrench
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on:
+      - logger.log:
+          level: WARN
+          format: "SETUP MODE ON - the thermostat will not heat, the ESP sends no codes on its own"
+      - if:
+          condition:
+            lambda: 'return id(restore_done);'
+          then:
+            - climate.control:
+                id: heater
+                mode: "OFF"
+      - script.execute: apply_relays
+    on_turn_off:
+      - switch.turn_off: test_main
+      - switch.turn_off: test_second
+      - logger.log: "Setup mode off - normal operation"
+      - script.execute: apply_relays
+      - script.execute: request_sync
+
+  # Let a press on the original remote switch the heater (ON/OFF, HIGH/LOW).
+  # Off by default: then the ESP always puts U1 back to what Home Assistant says.
+  - platform: template
+    id: follow_remote
+    name: "Follow the original remote"
+    icon: mdi:remote
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+  # Relay tests (Setup mode only, after the cut): switch each relay by hand and read
+  # the power on a smart plug. Each test switches itself off after 2 minutes.
+  - platform: template
+    id: test_main
+    name: "Relay test: main (white)"
+    icon: mdi:electric-switch
+    entity_category: diagnostic
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - if:
+          condition:
+            lambda: 'return !id(setup_mode).state;'
+          then:
+            - logger.log: { level: WARN, format: "Relay tests only work in Setup mode" }
+            - switch.turn_off: test_main
+          else:
+            - script.execute: apply_relays
+            - script.execute: relay_test_timer
+    on_turn_off:
+      - script.execute: apply_relays
+
+  - platform: template
+    id: test_second
+    name: "Relay test: second (yellow)"
+    icon: mdi:electric-switch
+    entity_category: diagnostic
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - if:
+          condition:
+            lambda: 'return !id(setup_mode).state;'
+          then:
+            - logger.log: { level: WARN, format: "Relay tests only work in Setup mode" }
+            - switch.turn_off: test_second
+          else:
+            - script.execute: apply_relays
+            - script.execute: relay_test_timer
+    on_turn_off:
+      - script.execute: apply_relays
 
 # ---------- Thermostat (controlled by the heater's own sensor) ----------
 climate:
@@ -215,54 +449,97 @@ climate:
         default_target_temperature_low: 20
         mode: "OFF"
     heat_action:
-      - output.turn_on: out_main
+      - globals.set:
+          id: heat_demand
+          value: 'true'
+      - script.execute: apply_relays
       - script.execute: max_run_guard
     idle_action:
-      - output.turn_off: out_main
+      - globals.set:
+          id: heat_demand
+          value: 'false'
+      - script.execute: apply_relays
       - script.stop: max_run_guard
     off_mode:
-      - output.turn_off: out_main
+      - globals.set:
+          id: heat_demand
+          value: 'false'
+      - script.execute: apply_relays
       - script.stop: max_run_guard
     on_state:
       - lambda: |-
           if (id(restore_done)) id(saved_target) = id(heater).target_temperature;
-      - script.execute: sync_display
+          bool h = id(heater).mode == climate::CLIMATE_MODE_HEAT;
+          if (h != id(last_mode_heat)) { id(last_mode_heat) = h; id(sync_blocked) = false; }
+      - script.execute: setup_guard
+      - script.execute: request_sync
 
-# ---------- Display sync + safety scripts ----------
+# ---------- Scripts ----------
 script:
-  - id: send_power
-    mode: single
+  # Drive the two relays. The second relay only changes while the main relay is off,
+  # so it never switches the heating current when that can be avoided.
+  - id: apply_relays
+    mode: restart
     then:
-      - globals.set:
-          id: self_tx
-          value: 'true'
-      - logger.log:
-          level: INFO
-          format: "DISPLAY: sending power code (screen was %s -> should now be %s)"
-          args: [ 'id(u1_on) ? "ON" : "OFF"', 'id(u1_on) ? "OFF" : "ON"' ]
-      - remote_transmitter.transmit_nec:
-          transmitter_id: ir_tx
-          address: 0xFF00
-          command: 0xAD52
-      - lambda: 'id(u1_on) = !id(u1_on);'
-      - delay: 500ms
-      - globals.set:
-          id: self_tx
-          value: 'false'
+      - lambda: |-
+          if (id(setup_mode).state) {
+            id(target_main) = id(test_main).state;
+            id(target_second) = id(test_second).state;
+          } else {
+            bool low_uses_main = std::string("${low_power_relays}") != "second";
+            bool on = id(heat_demand);
+            id(target_main) = on && (!id(want_low) || low_uses_main);
+            id(target_second) = on && id(want_low);
+          }
+      - if:
+          condition:
+            lambda: 'return id(second_is_on) != id(target_second) && id(main_is_on);'
+          then:
+            - lambda: |-
+                id(out_main).turn_off();
+                id(main_is_on) = false;
+                ESP_LOGI("relay", "main OFF (before switching the second relay)");
+            - delay: 300ms
+      - if:
+          condition:
+            lambda: 'return id(second_is_on) != id(target_second);'
+          then:
+            - lambda: |-
+                if (id(target_second)) id(out_second).turn_on(); else id(out_second).turn_off();
+                id(second_is_on) = id(target_second);
+                ESP_LOGI("relay", "second %s", id(second_is_on) ? "ON" : "OFF");
+            - delay: 300ms
+      - lambda: |-
+          if (id(main_is_on) != id(target_main)) {
+            if (id(target_main)) id(out_main).turn_on(); else id(out_main).turn_off();
+            id(main_is_on) = id(target_main);
+            ESP_LOGI("relay", "main %s", id(main_is_on) ? "ON" : "OFF");
+          }
+          id(heater_power).update();
 
-  - id: sync_display
+  # Relay tests end on their own 2 minutes after the last one was switched on
+  - id: relay_test_timer
+    mode: restart
+    then:
+      - delay: 2min
+      - switch.turn_off: test_main
+      - switch.turn_off: test_second
+
+  # In Setup mode the thermostat may not heat
+  - id: setup_guard
     mode: single
     then:
       - if:
           condition:
-            lambda: 'return (id(heater).mode == climate::CLIMATE_MODE_HEAT) != id(u1_on);'
+            lambda: 'return id(setup_mode).state && id(heater).mode == climate::CLIMATE_MODE_HEAT;'
           then:
+            - delay: 50ms
+            - climate.control:
+                id: heater
+                mode: "OFF"
             - logger.log:
-                level: INFO
-                format: "DISPLAY: mode=%s, screen=%s -> mismatch, toggling"
-                args: [ 'id(heater).mode == climate::CLIMATE_MODE_HEAT ? "HEAT" : "OFF"', 'id(u1_on) ? "ON" : "OFF"' ]
-            - script.execute: send_power
-            - script.wait: send_power
+                level: WARN
+                format: "Heat refused: Setup mode is on (switch it off in Home Assistant)"
 
   # One heating run may not last longer than 3 h without a break
   - id: max_run_guard
@@ -274,31 +551,248 @@ script:
           mode: "OFF"
       - logger.log: "Max continuous heating time reached - heater forced OFF"
 
-button:
-  - platform: template
-    name: "Display: resync"
-    on_press:
-      # Flip the real screen but NOT the ESP's belief -> fixes a mismatch.
-      # (Using send_power here would flip both and keep them out of step.)
-      - globals.set:
-          id: self_tx
-          value: 'true'
-      - logger.log:
-          level: INFO
-          format: "DISPLAY: resync pressed - flipping screen, belief stays %s"
-          args: [ 'id(u1_on) ? "ON" : "OFF"' ]
+  # Send one NEC code into U1's IR line
+  - id: tx_code
+    mode: queued
+    max_runs: 3
+    parameters:
+      command: int
+    then:
+      - lambda: |-
+          id(last_tx_ms) = millis();
+          ESP_LOGI("ir", "sending NEC address 0x%04X command 0x%04X", ${ir_address}, command);
       - remote_transmitter.transmit_nec:
           transmitter_id: ir_tx
-          address: 0xFF00
-          command: 0xAD52
-      - delay: 500ms
-      - globals.set:
-          id: self_tx
-          value: 'false'
+          address: ${ir_address}
+          command: !lambda 'return command;'
+      - delay: 300ms
+      - lambda: 'id(last_tx_ms) = millis();'
 
-# ---------- Safety: OFF if Home Assistant unreachable for 5 min ----------
-# Delete this block if the heater should keep regulating on its own without HA.
+  - id: request_sync
+    mode: queued
+    max_runs: 3
+    then:
+      - if:
+          condition:
+            lambda: 'return !id(sync_u1).is_running();'
+          then:
+            - script.execute: sync_u1
+
+  # Bring U1 (display, ON/OFF and HIGH/LOW) in line with Home Assistant.
+  # U1's relay legs tell the ESP what U1 really does, so there is nothing to guess.
+  - id: sync_u1
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: 'return id(restore_done) && !id(setup_mode).state && !id(sync_blocked);'
+          then:
+            - globals.set:
+                id: ir_busy
+                value: 'true'
+            # 1) ON / OFF
+            - if:
+                condition:
+                  lambda: |-
+                    bool want = id(heater).mode == climate::CLIMATE_MODE_HEAT;
+                    return want != (id(u1_main).state || id(u1_second).state);
+                then:
+                  - logger.log:
+                      level: INFO
+                      format: "SYNC: mode=%s, U1 %s -> sending ON/OFF"
+                      args: [ 'id(heater).mode == climate::CLIMATE_MODE_HEAT ? "HEAT" : "OFF"', '(id(u1_main).state || id(u1_second).state) ? "heating" : "off"' ]
+                  - script.execute:
+                      id: tx_code
+                      command: !lambda 'return ${ir_power};'
+                  - script.wait: tx_code
+                  - wait_until:
+                      condition:
+                        lambda: |-
+                          bool want = id(heater).mode == climate::CLIMATE_MODE_HEAT;
+                          return want == (id(u1_main).state || id(u1_second).state);
+                      timeout: 6s
+                  - if:
+                      condition:
+                        lambda: |-
+                          bool want = id(heater).mode == climate::CLIMATE_MODE_HEAT;
+                          return want != (id(u1_main).state || id(u1_second).state);
+                      then:
+                        - globals.set:
+                            id: sync_blocked
+                            value: 'true'
+                        - lambda: |-
+                            if (id(heater).mode == climate::CLIMATE_MODE_HEAT)
+                              ESP_LOGW("sync", "SYNC: U1 does not report heating after ON. Is U1's own set "
+                                       "temperature at 45 C? (README Step 3). Paused until the next change.");
+                            else
+                              ESP_LOGW("sync", "SYNC: U1 still heating after OFF (child lock on?). "
+                                       "Paused until the next change.");
+                  - delay: 1s
+            # 2) HIGH / LOW (only if the HIGH/LOW code is known)
+            - if:
+                condition:
+                  lambda: |-
+                    return ${ir_level} != 0 && !id(sync_blocked)
+                           && id(heater).mode == climate::CLIMATE_MODE_HEAT
+                           && (id(u1_main).state || id(u1_second).state)
+                           && id(u1_second).state != id(want_low);
+                then:
+                  - logger.log:
+                      level: INFO
+                      format: "SYNC: power level %s, U1 %s -> sending HIGH/LOW"
+                      args: [ 'id(want_low) ? "LOW" : "HIGH"', 'id(u1_second).state ? "LOW" : "HIGH"' ]
+                  - script.execute:
+                      id: tx_code
+                      command: !lambda 'return ${ir_level};'
+                  - script.wait: tx_code
+                  - wait_until:
+                      condition:
+                        lambda: 'return id(u1_second).state == id(want_low);'
+                      timeout: 4s
+                  - if:
+                      condition:
+                        lambda: 'return id(u1_second).state != id(want_low);'
+                      then:
+                        - globals.set:
+                            id: sync_blocked
+                            value: 'true'
+                        - logger.log:
+                            level: WARN
+                            format: "SYNC: U1 did not change power level - check ir_level and low_power_relays"
+            - globals.set:
+                id: ir_busy
+                value: 'false'
+
+  # U1's relay legs changed. Wait until both legs settle, then log and react.
+  - id: u1_changed
+    mode: restart
+    then:
+      - delay: 400ms
+      - lambda: |-
+          bool m = id(u1_main).state, s = id(u1_second).state;
+          ESP_LOGI("u1", "U1 outputs: heat=%d low=%d -> U1 %s", m, s,
+                   (m || s) ? (s ? "heating, LOW" : "heating, HIGH") : "not heating");
+      - if:
+          condition:
+            lambda: |-
+              return id(restore_done) && !id(setup_mode).state && !id(ir_busy)
+                     && (millis() - id(last_tx_ms)) > 3000;
+          then:
+            - globals.set:
+                id: sync_blocked
+                value: 'false'
+            - if:
+                condition:
+                  switch.is_on: follow_remote
+                then:
+                  - lambda: |-
+                      bool heating = id(u1_main).state || id(u1_second).state;
+                      bool heat_mode = id(heater).mode == climate::CLIMATE_MODE_HEAT;
+                      if (heating && !heat_mode) {
+                        float t = id(heater_temp).state;
+                        if (isnan(t) || t < 0.0f || t > 31.5f) {
+                          ESP_LOGW("u1", "Remote ON ignored: no valid temperature reading");
+                        } else {
+                          ESP_LOGI("u1", "Remote switched U1 ON -> Heat");
+                          auto c = id(heater).make_call(); c.set_mode("HEAT"); c.perform();
+                        }
+                      } else if (!heating && heat_mode) {
+                        ESP_LOGI("u1", "U1 stopped heating (remote OFF, U1 timer or U1 open-window cut-off) -> Off");
+                        auto c = id(heater).make_call(); c.set_mode("OFF"); c.perform();
+                      } else if (heating && heat_mode && ${ir_level} != 0 && id(u1_second).state != id(want_low)) {
+                        ESP_LOGI("u1", "Remote changed the power level -> %s", id(u1_second).state ? "Low" : "High");
+                        auto c = id(power_level).make_call(); c.set_option(id(u1_second).state ? "Low" : "High"); c.perform();
+                      }
+            - script.execute: request_sync
+
+  # Set U1's own set temperature to its maximum (45 C), so U1's heat output always
+  # means "U1 is ON". Needs the SET and UP codes and the display switched ON.
+  - id: u1_set_max
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: 'return ${ir_set} == 0 || ${ir_up} == 0;'
+          then:
+            - logger.log:
+                level: WARN
+                format: "U1: SET/UP codes not captured yet - fill ir_set and ir_up (README Step 3)"
+          else:
+            - globals.set:
+                id: ir_busy
+                value: 'true'
+            - logger.log: "U1: raising U1's own set temperature to its maximum"
+            - script.execute:
+                id: tx_code
+                command: !lambda 'return ${ir_set};'
+            - script.wait: tx_code
+            - delay: 500ms
+            - repeat:
+                count: 42
+                then:
+                  - script.execute:
+                      id: tx_code
+                      command: !lambda 'return ${ir_up};'
+                  - script.wait: tx_code
+            - delay: 8s
+            - globals.set:
+                id: ir_busy
+                value: 'false'
+            - globals.set:
+                id: sync_blocked
+                value: 'false'
+            - script.execute: request_sync
+
+# ---------- Buttons ----------
+button:
+  - platform: restart
+    name: "Restart"
+    entity_category: config
+
+  - platform: template
+    name: "U1: resync"
+    icon: mdi:sync
+    on_press:
+      - globals.set:
+          id: sync_blocked
+          value: 'false'
+      - script.execute: request_sync
+
+  - platform: template
+    name: "U1: send ON/OFF code"
+    icon: mdi:power
+    entity_category: diagnostic
+    on_press:
+      - script.execute:
+          id: tx_code
+          command: !lambda 'return ${ir_power};'
+
+  - platform: template
+    name: "U1: send HIGH/LOW code"
+    icon: mdi:fire
+    entity_category: diagnostic
+    on_press:
+      - if:
+          condition:
+            lambda: 'return ${ir_level} == 0;'
+          then:
+            - logger.log: { level: WARN, format: "HIGH/LOW code not captured yet (ir_level)" }
+          else:
+            - script.execute:
+                id: tx_code
+                command: !lambda 'return ${ir_level};'
+
+  - platform: template
+    name: "U1: set own temperature to max"
+    icon: mdi:thermometer-chevron-up
+    entity_category: diagnostic
+    on_press:
+      - script.execute: u1_set_max
+
+# ---------- Periodic checks ----------
 interval:
+  # Safety: OFF if Home Assistant is unreachable for 5 min.
+  # Delete this block if the heater should keep regulating on its own without HA.
   - interval: 30s
     then:
       - lambda: |-
@@ -307,9 +801,15 @@ interval:
             lost_since = 0;
           } else {
             if (lost_since == 0) lost_since = millis();
-            if (millis() - lost_since > 5UL * 60UL * 1000UL) {
+            if (millis() - lost_since > 5UL * 60UL * 1000UL &&
+                id(heater).mode != climate::CLIMATE_MODE_OFF) {
+              ESP_LOGW("safety", "Home Assistant unreachable for 5 min - heater OFF");
               auto call = id(heater).make_call();
               call.set_mode("OFF");
               call.perform();
             }
           }
+  # Catch anything a missed event left out of step
+  - interval: 60s
+    then:
+      - script.execute: request_sync
