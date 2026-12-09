@@ -116,8 +116,11 @@ So the element is either fully on (~2.38 kW) or off. Measured on the second unit
 smart plug, in every combination of white and yellow (yellow alone, both together for
 10 minutes): yellow never changes the heating power, it only clicks the buzzer.
 
-The remote's Eco / HIGH-LOW button changes U1's behaviour (its own thermostat), not the
-relay: with one on/off relay there is no steady half power on this model. The **smart**
+The remote's Eco / HIGH-LOW button doesn't change the heating power on this model: with one
+on/off relay there is no steady half power. What it does is not fully known. In tests the
+Eco press did not show up as an NEC code, U1 never drove the buzzer/second line differently,
+and its heat leg stayed on. It may only change the display (for example turn off the
+screen animation) or U1's own thermostat behaviour on this model. The **smart**
 (Tuya) version does show a steady half power in Eco; its electronics are different.
 This config offers an optional **Low** that pulses the relay instead
 (see [Power level and energy](#power-level-and-energy)).
@@ -625,7 +628,7 @@ wire from the U1 leg to the R16 pad.
 
 | Version | Date | Changes |
 |---|---|---|
-| **2.2** (draft) | Dec 2026 | **Low: on time** / **Low: off time** are now settings in Home Assistant (minutes, remembered) instead of substitutions. |
+| **2.2** (draft) | Dec 2026 | **Low: on time** / **Low: off time** are now settings in Home Assistant (minutes, remembered) instead of substitutions. README: what the remote's Eco button may do on this model. |
 | **2.1** (draft) | Dec 2026 | Corrected after measuring the second heater: the power board has **one relay**; the yellow wire (Q5/R15) is the **buzzer**, not a low-power relay. Second relay, GPIO4, GPIO1 and `low_power_relays` removed; the R15 leg stays connected so U1 keeps beeping. **Low** now pulses the relay. Read-back divider 470 Ω / 910 Ω (any ~1:2 pair), 1 s debounce on U1's leg. Quiet `setup_guard`. README: power board parts, captured remote codes. |
 | **2.0** (draft) | Dec 2026 | Second heater build. **Reads U1's relay legs** (10k/15k dividers on GPIO10 / GPIO1) instead of remembering the display state: no stored belief, no resync needed, a restart can't invert the display. **Low power**: second relay (yellow, Q5/R15) on GPIO4, `Power level` High/Low, `low_power_relays` for the two possible power-board designs, second relay only switched without load. **Setup mode** (new devices): listen-only, remote code capture (`dump: nec`), relay tests with auto-off. Optional **follow the original remote**. U1 set temperature to max (button, optional after power cuts). **Estimated power / energy** sensors. ESP chip temperature with 90 °C cutoff. `project` version shown in Home Assistant, restart button. Old config kept as `cosmic-beam-v1.yaml`. |
 | **1.0** | Nov 2026 | First build (living-room heater). One cut (R16 leg), main relay on GPIO5, NTC on GPIO3, display kept in step by sending the power code and remembering U1's state (`Display: resync` button), safety logic (boot Off with remembered target, 3 h limit, sensor fault, HA unreachable). |
