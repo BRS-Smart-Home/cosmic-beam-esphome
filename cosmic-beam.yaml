@@ -1,5 +1,5 @@
 # Blumfeldt (Klarstein) Cosmic Beam (non-smart, display board "ZD-90F") -> ESPHome thermostat
-# Version 2.2 - board: ESP32-C3 Super Mini
+# Version 2.3 - board: ESP32-C3 Super Mini
 # Full guide, wiring and safety notes: README.md
 #
 # Wiring summary (one U1 leg cut - see README, Step 4):
@@ -46,7 +46,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: brs-smart-home.cosmic-beam
-    version: "2.2"
+    version: "2.3"
   on_boot:
     - priority: 800
       then:
@@ -58,10 +58,16 @@ esphome:
             level: INFO
             format: "BOOT: reset reason '%s', setup mode %s"
             args: [ 'id(reset_reason).state.c_str()', 'id(setup_mode).state ? "ON" : "off"' ]
-        # Always start OFF, but with the last target temperature
+        # Always start OFF, with the last power level (preset) and target temperature.
+        # (Two calls: selecting a preset resets the target, so the target goes second.)
+        - lambda: |-
+            auto c = id(heater).make_call();
+            c.set_mode("OFF");
+            c.set_preset(id(want_low) ? climate::CLIMATE_PRESET_ECO : climate::CLIMATE_PRESET_BOOST);
+            c.perform();
+            id(last_preset_low) = id(want_low);
         - climate.control:
             id: heater
-            mode: "OFF"
             target_temperature: !lambda 'return id(saved_target);'
         - globals.set:
             id: restore_done
@@ -125,6 +131,9 @@ globals:
     type: bool
     initial_value: 'false'
   - id: want_low         # power level chosen in HA: true = LOW (pulsed)
+    type: bool
+    initial_value: 'false'
+  - id: last_preset_low  # preset seen at the last state update (true = Eco)
     type: bool
     initial_value: 'false'
   - id: pulse_on         # Low: true during the "on" part of the cycle
@@ -301,16 +310,26 @@ sensor:
 
 # ---------- Power level ----------
 select:
+  # Shown in Home Assistant as the heater's presets: Boost = High, Eco = Low.
+  # This internal select only remembers the choice across reboots.
   - platform: template
     id: power_level
     name: "Power level"
-    icon: mdi:fire
+    internal: true
     options: ["High", "Low"]
     initial_option: "High"
     optimistic: true
     restore_value: true
     on_value:
-      - lambda: 'id(want_low) = (i == 1);'
+      - lambda: |-
+          id(want_low) = (i == 1);
+          bool preset_low = id(heater).preset.has_value() &&
+                            *id(heater).preset == climate::CLIMATE_PRESET_ECO;
+          if (id(restore_done) && preset_low != id(want_low)) {
+            auto c = id(heater).make_call();
+            c.set_preset(id(want_low) ? climate::CLIMATE_PRESET_ECO : climate::CLIMATE_PRESET_BOOST);
+            c.perform();
+          }
       - script.execute: apply_relays
       - if:
           condition:
@@ -416,7 +435,7 @@ climate:
     id: heater
     name: "Heater"
     sensor: heater_temp
-    on_boot_restore_from: default_preset   # start OFF; on_boot then restores the last target
+    on_boot_restore_from: default_preset   # starts OFF; on_boot then restores preset and target
     min_heating_off_time: 5s
     min_heating_run_time: 5s
     min_idle_time: 5s
@@ -426,11 +445,14 @@ climate:
       min_temperature: 5
       max_temperature: 30
       temperature_step: 0.5
-    default_preset: Home
+    # Presets = power level: Boost = High (full power), Eco = Low (relay pulsed).
+    # The ESP keeps your own target temperature when you switch between them.
+    default_preset: boost
     preset:
-      - name: Home
+      - name: boost
         default_target_temperature_low: 20
-        mode: "OFF"
+      - name: eco
+        default_target_temperature_low: 20
     heat_action:
       - globals.set:
           id: heat_demand
@@ -456,7 +478,28 @@ climate:
       - script.stop: max_run_guard
     on_state:
       - lambda: |-
-          if (id(restore_done)) id(saved_target) = id(heater).target_temperature;
+          bool low_now = id(heater).preset.has_value() &&
+                         *id(heater).preset == climate::CLIMATE_PRESET_ECO;
+          if (id(restore_done)) {
+            if (low_now != id(last_preset_low)) {
+              // Preset just changed: the thermostat reset the target -> put yours back,
+              // and switch the power level.
+              id(last_preset_low) = low_now;
+              ESP_LOGI("preset", "Preset %s -> power level %s", low_now ? "Eco" : "Boost", low_now ? "Low" : "High");
+              if (fabsf(id(heater).target_temperature - id(saved_target)) > 0.01f) {
+                auto c = id(heater).make_call();
+                c.set_target_temperature(id(saved_target));
+                c.perform();
+              }
+              if (low_now != id(want_low)) {
+                auto s = id(power_level).make_call();
+                s.set_option(low_now ? "Low" : "High");
+                s.perform();
+              }
+            } else {
+              id(saved_target) = id(heater).target_temperature;
+            }
+          }
           bool h = id(heater).mode == climate::CLIMATE_MODE_HEAT;
           if (h != id(last_mode_heat)) { id(last_mode_heat) = h; id(sync_blocked) = false; }
       - script.execute: setup_guard

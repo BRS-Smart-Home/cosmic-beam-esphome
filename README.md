@@ -1,6 +1,6 @@
 # Blumfeldt Cosmic Beam 2400 W (manual, non-smart) → full smart heater with ESPHome
 
-**Version 2.2** (draft, tested on the second heater in Setup mode) · [Version history](#version-history)
+**Version 2.3** (draft, tested on the second heater in Setup mode) · [Version history](#version-history)
 
 Convert the **manual, non-smart** (remote-only) Blumfeldt Cosmic Beam **2400 W** ceiling/wall
 infrared heater (item **10031977**) into a **full smart device**: a local Home Assistant
@@ -9,8 +9,9 @@ thermostat with an **ESP32-C3 Super Mini** and ESPHome. No cloud, no Tuya.
 What you get:
 
 - `climate` entity in Home Assistant (Heat / Off, target temperature)
-- *(optional)* **Power level Low**: half power on average, made by pulsing the heater's
-  only relay (see [Power level and energy](#power-level-and-energy))
+- **Presets Boost / Eco** on the heater card: Boost = full power, Eco = half power on
+  average, made by pulsing the heater's only relay (see
+  [Power level and energy](#power-level-and-energy))
 - Room temperature from the heater's **own NTC sensor** (no extra sensor needed)
 - The heater's **original LED display keeps working** and follows Heat / Off. The ESP
   **reads U1's own relay outputs**, so it always knows what the display shows. No guessing
@@ -409,7 +410,8 @@ switches the heater **Off**. But frequent dropouts make the heater turn off unex
 5. **Heat:** set mode **Heat** with a target above room temperature → relay clicks, heater
    warms, display switches **ON**. The log shows `SYNC: ... sending ON/OFF` and then
    `U1 outputs: heat=1`.
-6. *(optional)* **Power level Low** → the relay switches on and off every 2.5 minutes.
+6. *(optional)* Preset **Eco** → the relay switches on and off every 2.5 minutes; the
+   target temperature stays the same.
 7. **Off:** relays click off, display goes to **standby**.
 8. **Safety checks, do all of them:**
    - Restart the ESP from Home Assistant while heating → it must come back **Off** and the
@@ -505,7 +507,7 @@ relay: relay ON
 ### Boot behaviour
 
 After every boot or power cut the thermostat starts in **Off** (safe), with the **last target
-temperature** you set (stored in flash as `saved_target`) and the last **Power level**. If
+temperature** you set (stored in flash as `saved_target`) and the last preset (Boost/Eco). If
 you'd rather resume heating exactly as before a power cut, set
 `on_boot_restore_from: memory` instead (and remove the `climate.control` step in `on_boot`);
 consider the safety implications of a heater restarting unattended.
@@ -517,9 +519,11 @@ thermostat's target.
 
 ## Power level and energy
 
-- **Power level** (`select`, High / Low) is remembered across reboots.
-- **High:** the relay follows the thermostat.
-- **Low:** while the thermostat wants heat, the relay is on for **Low: on time** and off for
+- The power level is the heater's **preset** in Home Assistant (like the smart model's
+  Eco/Boost): **Boost** = High, **Eco** = Low. It is remembered across reboots, and
+  switching it keeps your target temperature.
+- **Boost (High):** the relay follows the thermostat.
+- **Eco (Low):** while the thermostat wants heat, the relay is on for **Low: on time** and off for
   **Low: off time**. Both are settings on the device page in Home Assistant (minutes,
   0.5–15, remembered across reboots; default 2.5 / 2.5 → half power on average). The panel
   heats in full-power bursts; with 2.5 / 2.5 the relay (30 A) switches 12 times an hour.
@@ -627,6 +631,7 @@ wire from the U1 leg to the R16 pad.
 
 | Version | Date | Changes |
 |---|---|---|
+| **2.3** (draft) | Dec 2026 | Power level moved onto the heater card as **presets: Boost (High) / Eco (Low)**, like the smart model; the separate Power level entity is gone (kept internally to remember the choice). Switching preset keeps your target temperature. The old "Home" preset is gone. |
 | **2.2** (draft) | Dec 2026 | **Low: on time** / **Low: off time** are now settings in Home Assistant (minutes, remembered) instead of substitutions. README: model named (Cosmic Beam 2400 W, item 10031977, non-smart), the remote's Eco button only stops the display animation. |
 | **2.1** (draft) | Dec 2026 | Corrected after measuring the second heater: the power board has **one relay**; the yellow wire (Q5/R15) is the **buzzer**, not a low-power relay. Second relay, GPIO4, GPIO1 and `low_power_relays` removed; the R15 leg stays connected so U1 keeps beeping. **Low** now pulses the relay. Read-back divider 470 Ω / 910 Ω (any ~1:2 pair), 1 s debounce on U1's leg. Quiet `setup_guard`. README: power board parts, captured remote codes. |
 | **2.0** (draft) | Dec 2026 | Second heater build. **Reads U1's relay legs** (10k/15k dividers on GPIO10 / GPIO1) instead of remembering the display state: no stored belief, no resync needed, a restart can't invert the display. **Low power**: second relay (yellow, Q5/R15) on GPIO4, `Power level` High/Low, `low_power_relays` for the two possible power-board designs, second relay only switched without load. **Setup mode** (new devices): listen-only, remote code capture (`dump: nec`), relay tests with auto-off. Optional **follow the original remote**. U1 set temperature to max (button, optional after power cuts). **Estimated power / energy** sensors. ESP chip temperature with 90 °C cutoff. `project` version shown in Home Assistant, restart button. Old config kept as `cosmic-beam-v1.yaml`. |
