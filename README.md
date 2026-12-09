@@ -1,6 +1,6 @@
 # Blumfeldt (Klarstein) Cosmic Beam → ESPHome smart heater
 
-**Version 2.0** (draft, not yet tested on hardware) · [Version history](#version-history)
+**Version 2.1** (draft, tested on the second heater in Setup mode) · [Version history](#version-history)
 
 Turn the **non-smart** (remote-only) Blumfeldt (Klarstein) Cosmic Beam infrared heater into a local
 Home Assistant thermostat with an **ESP32-C3 Super Mini** and ESPHome. No cloud, no Tuya.
@@ -8,29 +8,30 @@ Home Assistant thermostat with an **ESP32-C3 Super Mini** and ESPHome. No cloud,
 What you get:
 
 - `climate` entity in Home Assistant (Heat / Off, target temperature)
-- **Power level High / Low** (Low is half power, like the original remote's HIGH/LOW button)
+- *(optional)* **Power level Low**: half power on average, made by pulsing the heater's
+  only relay (see [Power level and energy](#power-level-and-energy))
 - Room temperature from the heater's **own NTC sensor** (no extra sensor needed)
 - The heater's **original LED display keeps working** and follows Heat / Off. The ESP
   **reads U1's own relay outputs**, so it always knows what the display shows. No guessing
   and no "resync" needed.
-- *(optional)* the **original remote keeps working**: ON/OFF and HIGH/LOW presses switch the
-  heater in Home Assistant too
+- *(optional)* the **original remote keeps working**: ON/OFF presses switch the heater in
+  Home Assistant too, and the heater still **beeps** like the original
 - **Estimated power and energy** sensors for the Home Assistant Energy dashboard
 - Safety logic on the ESP itself: starts **Off** after every boot or power cut (but
   **remembers the last target temperature**), max 3 h continuous heating, sensor-fault
   cutoff, ESP overheat cutoff, Off if Home Assistant is unreachable for 5 min
-- **Setup mode** with code capture and relay tests, so you can find out how your board
-  works before the ESP switches anything
-- **Reversible:** two U1 legs are cut, nothing else. Resolder them to go back to stock, see
+- **Setup mode** with code capture and a relay test, so you can check your board before
+  the ESP switches anything
+- **Reversible:** one U1 leg is cut, nothing else. Resolder it to go back to stock, see
   [Reverting the conversion](#reverting-the-conversion)
 
 > ⚠️ **This is a mains-powered 2.4 kW heater.** You are modifying it at your own risk.
 > Read the [Safety](#safety) section before you start. This guide documents one working
 > conversion on one board revision. Yours may differ. Measure before you cut or solder.
 
-> **Built a heater with version 1** (one cut, display kept in step by IR only)? Its config is
-> [`cosmic-beam-v1.yaml`](cosmic-beam-v1.yaml) and keeps working. To get the version 2
-> features, see [Upgrading a version 1 build](#upgrading-a-version-1-build).
+> **Built a heater with version 1** (display kept in step by IR only)? Its config is
+> [`cosmic-beam-v1.yaml`](cosmic-beam-v1.yaml) and keeps working. Version 2 only adds one
+> divider (two resistors), see [Upgrading a version 1 build](#upgrading-a-version-1-build).
 
 ---
 
@@ -43,8 +44,8 @@ What you get:
 5. [Step 1: Flash the ESP32-C3 (on your desk)](#step-1-flash-the-esp32-c3-on-your-desk)
 6. [Step 2: Verify the board with a multimeter](#step-2-verify-the-board-with-a-multimeter)
 7. [Step 3: Setup checks, nothing cut yet](#step-3-setup-checks-nothing-cut-yet)
-8. [Step 4: Cut the two U1 legs and wire the relays](#step-4-cut-the-two-u1-legs-and-wire-the-relays)
-9. [Step 5: Relay tests and first heating](#step-5-relay-tests-and-first-heating)
+8. [Step 4: Cut the U1 leg and wire the relay](#step-4-cut-the-u1-leg-and-wire-the-relay)
+9. [Step 5: Relay test and first heating](#step-5-relay-test-and-first-heating)
 10. [Photos of the first build (version 1)](#photos-of-the-first-build-version-1)
 11. [How the ESP and U1 stay in step](#how-the-esp-and-u1-stay-in-step)
 12. [Power level and energy](#power-level-and-energy)
@@ -86,43 +87,40 @@ All values below were measured on the first converted unit.
 | **Black** | GND (beeps with the `VSS` pad) | — |
 | **Red** | +5 V supply for the display board (beeps with the `VDD` pad) | 4.98 V |
 | **White** | **Main relay**: pulled to GND by transistor **Q6** when the heater is ON | ~17 V off / **0 V on** |
-| **Yellow** | **Second relay** (via **R17** 100 Ω → **Q5**), used for LOW power, see below | ~17 V off |
+| **Yellow** | **Buzzer** on the power board (via **R17** 100 Ω → **Q5**) | ~17 V off |
 
 - The relays sit on the power board and are fed from an **unregulated ~17 V rail**
   (drops to ~12 V under relay load). **Never connect white, yellow or that rail to the ESP.**
-- Main relay chain: **U1 pin → R16 (1 kΩ) → Q6 base → Q6 collector → white wire**.
-- Second relay chain: **U1 pin → R15 (1 kΩ) → Q5 base → Q5 collector → R17 → yellow wire**.
-- When U1 drives a pin high (5 V), its transistor pulls the wire to GND and that relay
-  switches on.
+- Relay chain: **U1 pin → R16 (1 kΩ) → Q6 base → Q6 collector → white wire**.
+- Buzzer chain: **U1 pin → R15 (1 kΩ) → Q5 base → Q5 collector → R17 → yellow wire**.
+  This one is left untouched: U1 keeps beeping.
+- When U1 drives a pin high (5 V), its transistor pulls the wire to GND and the relay (or
+  the buzzer) switches on.
 - After mains power returns the original firmware always starts in **standby** (that's why
   a smart plug alone can't switch these heaters on).
 
-### The second relay: how LOW power is made
+### The power board: one relay, so no hardware Eco
 
-What we know:
+The power board (marked **`YiKA-THA V3.1`**, also printed `ZD-90F`) holds:
 
-1. The data sheet lists **about 2283 W nominal and 1125 W minimum** for the 2400 W model:
-   LOW is **half** of HIGH.
-2. The first converted unit only ever switches the **white** relay, and its smart plug reads
-   **2.35–2.41 kW** while heating. So **white alone = HIGH, full power**. The yellow relay
-   doesn't add a second heating element.
-3. So the yellow relay must take half the power away. With two relays there are two usual
-   ways to do that:
+| Part | Job |
+|---|---|
+| Transformer, 4 diodes, big capacitor | Low-voltage supply: the **~17 V rail** |
+| Regulator on a small heatsink (+ small capacitor) | The **5 V** for the display board (red wire) |
+| **One relay**, `GOLDEN GK-C-1A-12D` (30 A, 12 V coil, one normally-open contact) | Switches the heating element: the **white** wire |
+| Diode across the relay coil, resistor R1 | Coil protection / coil current |
+| **Buzzer** `BUZ` | The beep: the **yellow** wire |
+| X2 capacitor, varistor, fuse | Mains filtering and protection |
 
-| | Design | HIGH | LOW | `low_power_relays` |
-|---|---|---|---|---|
-| **A** | Yellow cuts out half of the element (changeover contact) or puts a diode in series, while white stays the master switch | white | **white + yellow** | `both` (default) |
-| **B** | Yellow feeds a separate half-power path (through a diode or one half of the element), white is off | white | **yellow only** | `second` |
+So the element is either fully on (~2.38 kW) or off. Measured on the second unit with a
+smart plug, in every combination of white and yellow (yellow alone, both together for
+10 minutes): yellow never changes the heating power, it only clicks the buzzer.
 
-Both wrong guesses are harmless: in design A, yellow alone does nothing; in design B, white +
-yellow runs at full power. **[Step 3](#step-3-setup-checks-nothing-cut-yet) tells you which
-one your heater uses**: press HIGH/LOW on the remote and the ESP logs which of U1's relay
-outputs are on, while a smart plug shows the watts.
-
-> If yellow never seemed to switch during an earlier conversion, a likely reason: U1 only
-> drives its relay outputs while **its own thermostat** calls for heat. If the room was
-> warmer than U1's set temperature, pressing HIGH/LOW showed nothing on either wire.
-> With U1's set temperature at 45 °C (Step 3) this can't hide it.
+The remote's Eco / HIGH-LOW button changes U1's behaviour (its own thermostat), not the
+relay: with one on/off relay there is no steady half power on this model. The **smart**
+(Tuya) version does show a steady half power in Eco; its electronics are different.
+This config offers an optional **Low** that pulses the relay instead
+(see [Power level and energy](#power-level-and-energy)).
 
 ### U1's own thermostat
 
@@ -148,12 +146,13 @@ exactly "U1 / display is ON". Step 3 shows how to set it.
   continuity: one leg beeps with VSS, one with VDD, the remaining one is **OUT**.
 - OUT has only a **weak pull-up**: short-circuit current OUT → VSS measured **0.06 mA**,
   so an ESP32 pin can listen to it and pull it low directly.
-- The remote uses NEC, **address `0xFF00`**. Known so far: power button (toggle) =
-  command **`0xAD52`**. The other buttons are captured in Step 3.
+- The remote uses NEC, **address `0xFF00`**. Power button (toggle) = command **`0xAD52`**.
+  Also seen: `0xBB44` (UP or DOWN, repeats while held), `0xBE41`, `0xBF40`. The Eco
+  button did not show up as NEC.
 
 ### Remote buttons (from the manual)
 
-ON/OFF, UP/DOWN (set temperature or timer after SET), **HIGH/LOW** (heat level), SWITCH
+ON/OFF, UP/DOWN (set temperature or timer after SET), **HIGH/LOW** (Eco), SWITCH
 (with ON/OFF: child lock), SET, DISPLAY (screen off/on). U1 also has a 1–24 h auto-off timer
 and an open-window cut-off (stops heating if the room drops 3 °C within 2 minutes).
 
@@ -169,19 +168,21 @@ After switching ON, the LED display shows U1's own **set temperature for ~5 s**,
 | Part | Qty | Notes |
 |---|---|---|
 | ESP32-C3 Super Mini | 1 | Any ESP32-C3 board works; GPIOs below assume the Super Mini |
-| 10 kΩ resistor | 4 | 2 × relay pull-downs (GPIO5, GPIO4), 2 × divider top (U1 legs) |
-| 15 kΩ resistor | 2 | Divider bottom (U1 legs). 18 kΩ or 20 kΩ also fine |
+| Divider, 2 resistors | 1 pair | **Top** (U1 leg → GPIO10) and **bottom** (GPIO10 → G), bottom ≈ 1.5–2 × top: e.g. **470 Ω + 910 Ω** (used on unit 2), 10 kΩ + 15 kΩ, 1 kΩ + 2 kΩ |
+| *(optional)* 10 kΩ resistor | 1 | Relay pull-down GPIO5 → G |
 | *(recommended)* 10 kΩ resistor | 1 | In series with the NTC wire (GPIO3), see [limitations](#known-limitations) |
 | Thin silicone wire | | ~10 cm pieces |
 | Multimeter | | Continuity, DC volts, DC mA |
-| Soldering iron, sharp hobby knife, flux | | For cutting the two U1 legs |
+| Soldering iron, sharp hobby knife, flux | | For cutting the U1 leg |
 | Magnifier / microscope | | U1 is a 1.27 mm-pitch SOP; it helps a lot |
 | Kapton tape / heat-shrink | | Insulation |
 | *(for Step 3)* smart plug with power metering | | To see HIGH / LOW watts |
 
-**Why the dividers:** U1 runs on 5 V, so its relay pins go up to 5 V. ESP32-C3 pins are
-**not 5 V tolerant**. 10 kΩ from the U1 leg to the GPIO and 15 kΩ from the GPIO to GND gives
-5 V × 15 / 25 = **3.0 V**, a clean "high" for the ESP.
+**Why the divider:** U1 runs on 5 V, so its relay pin goes up to 5 V. ESP32-C3 pins are
+**not 5 V tolerant**. 470 Ω from the U1 leg to the GPIO and 910 Ω from the GPIO to GND gives
+5 V × 910 / 1380 = **3.3 V**, a clean "high" for the ESP. **Never swap them** (too low, the
+ESP always reads off) and never use a bottom resistor much bigger than 2 × the top (too
+high for the ESP). Measure loose resistors with a multimeter before using them.
 
 ---
 
@@ -210,7 +211,7 @@ After switching ON, the LED display shows U1's own **set temperature for ~5 s**,
 2. Create a new device, board **ESP32-C3 Super Mini**.
 3. Replace the generated YAML with [`cosmic-beam.yaml`](cosmic-beam.yaml) from this repo.
    Adjust the `substitutions:` block (name, friendly name). Leave the rest for now: Step 3
-   fills in `low_power_relays` and the remote codes.
+   fills in the remote codes.
 4. Add the secrets listed in [`secrets.yaml.example`](secrets.yaml.example) via the
    builder's **Secrets** editor. Generate your own API key (the builder creates one for a
    new device) and a hotspot password.
@@ -251,10 +252,9 @@ Before soldering anything, confirm your board matches [section 2](#2-how-the-ori
 - White wire ↔ **Q6's single-side pad** (collector) beeps.
 - Yellow wire ↔ one end of **R17**; R17's other end ↔ **Q5's** single-side pad.
 - **R16** sits next to Q6: one end goes to Q6's base, the other to a **U1 pin**. Note that pin.
-- **R15** sits next to Q5: one end goes to Q5's base, the other to a **U1 pin**. Note that pin.
 
-On the first unit the R16 pin was the **6th leg from pin 1** on U1's lower row (photo 7);
-the R15 pin is on the same chip, find it with continuity.
+On the first unit the R16 pin was the **6th leg from pin 1** on U1's lower row (photo 7).
+Leave R15 / Q5 (the buzzer) alone.
 
 **Heater plugged in, original board connected (DC volts, black probe on VSS):**
 - Red ≈ 5 V.
@@ -267,9 +267,9 @@ If white doesn't behave like this, **stop**: your board differs.
 
 ## Step 3: Setup checks, nothing cut yet
 
-Here the ESP only **listens**, while U1 still runs the heater exactly as stock. This answers
-three questions before you cut: how LOW power works, what the remote's codes are, and
-whether U1 keeps its set temperature after a power cut.
+Here the ESP only **listens**, while U1 still runs the heater exactly as stock. This checks
+the read-back, the remote's codes and whether U1 keeps its set temperature after a power
+cut.
 
 ### Wire the listen-only connections
 
@@ -282,15 +282,22 @@ Heater unplugged, ESP **not** on USB.
 | NTC connector **upper pin** (next to C5) | **GPIO3** (via 10 kΩ, recommended) | Temperature (listen only) |
 | IR receiver **OUT** leg | **GPIO6** | Send codes into U1 |
 | IR receiver **OUT** leg | **GPIO7** | Listen to / capture the remote |
-| **U1 leg that feeds R16** | **10 kΩ → GPIO10**, and **15 kΩ GPIO10 → G** | Read U1's heat output |
-| **U1 leg that feeds R15** | **10 kΩ → GPIO1**, and **15 kΩ GPIO1 → G** | Read U1's low output |
+| **U1 leg that feeds R16** | wire → **470 Ω → GPIO10**, and **910 Ω GPIO10 → G** | Read U1's heat output |
 
-**Solder the 10 kΩ divider resistors to the U1 legs themselves** (the upper "shoulder" of
-the leg, close to the chip body), **not** to the R16/R15 pads. In Step 4 you cut each leg near
-the PCB, and the tap has to stay on U1's side of the cut. A small resistor soldered straight
-onto the leg also works as strain relief for the wire.
+```
+U1 leg ── wire ── 470 Ω ──┬── GPIO10
+                          │
+                        910 Ω
+                          │
+                          G
+```
 
-Don't connect GPIO5 or GPIO4 yet: before the cut they would fight U1.
+**Solder the wire to the U1 leg itself** (the upper "shoulder", close to the chip body),
+**not** to the R16 pad: in Step 4 you cut the leg near the PCB, and the tap has to stay on
+U1's side. Easiest: both resistors at the ESP end (they meet at the GPIO10 pin), only a
+thin wire goes to the leg.
+
+Don't connect GPIO5 yet: before the cut it would fight U1.
 
 ### Run the checks
 
@@ -303,29 +310,17 @@ Plug the heater in. Open the device's **logs** in the ESPHome Device Builder.
    Received NEC: address=0xFF00, command=0xAD52 command_repeats=1
    ```
 
-   Note the command for **HIGH/LOW**, **SET** and **UP**, and put them in the substitutions
-   (`ir_level`, `ir_set`, `ir_up`). ON/OFF should be `0xAD52`.
+   Note the command for **SET** and **UP** and put them in the substitutions (`ir_set`,
+   `ir_up`). ON/OFF should be `0xAD52`.
 
 2. **Set U1's own set temperature to 45 °C.** Switch the heater ON with the remote, press
    **SET**, then hold or keep pressing **UP** until the display shows **45**. Wait until it
    returns to the room temperature.
 
-3. **Find out how LOW power works.** Put the heater on a smart plug with power metering.
-   Heater ON (remote). Press **HIGH/LOW** a few times and wait ~10 s after each press. The log
-   shows what U1 switches:
-
-   ```
-   U1 outputs: heat=1 low=0 -> U1 heating, HIGH
-   U1 outputs: heat=1 low=1 -> U1 heating, LOW
-   ```
-
-   | Log for LOW | Plug | Your heater | Set |
-   |---|---|---|---|
-   | `heat=1 low=1` | about half of HIGH | design **A** | `low_power_relays: both` |
-   | `heat=0 low=1` | about half of HIGH | design **B** | `low_power_relays: second` |
-   | `heat=1 low=0` all the time, or the heat output pulses | — | U1 makes LOW differently: open an issue with the log | — |
-
-   Note the HIGH and LOW watts for `power_high_w` / `power_low_w`.
+3. **Check the read-back.** Remote ON: **U1 heat output** goes **On** within ~1 s and the
+   log shows `U1 heat output: ON`. Remote OFF: **Off**. With a multimeter (black on G):
+   the U1 leg ~5 V and GPIO10 ~3.3 V while ON. If it stays Off while the display is ON,
+   U1's own set temperature is below the room: step 2.
 
 4. **Does U1 keep its set temperature?** Unplug the heater for 10 s, plug it in, switch it
    ON with the remote. The first number on the display (~5 s) is U1's set temperature.
@@ -341,32 +336,26 @@ Update the substitutions and install the config again (wirelessly).
 
 ---
 
-## Step 4: Cut the two U1 legs and wire the relays
+## Step 4: Cut the U1 leg and wire the relay
 
 Heater unplugged, ESP **not** on USB.
 
 ```
-U1 leg ──┬──✂── pad ── R16 (1 kΩ) ── Q6 base      (same for R15 / Q5)
-         │            └─ GPIO5 here (GPIO4 for R15), + 10 kΩ to G
-         └─ 10 kΩ → GPIO10 (GPIO1), 15 kΩ to G    (already there from Step 3)
+U1 leg ──┬──✂── pad ── R16 (1 kΩ) ── Q6 base ── white wire ── relay
+         │       └─ GPIO5 here (+ optional 10 kΩ to G)
+         └─ 470 Ω → GPIO10, 910 Ω to G   (already there from Step 3)
 ```
 
 1. **Cut the U1 leg that feeds R16** close to the PCB, at the foot of the leg, and bend the
-   upper part up slightly so the two ends can't touch. Do the same for the **leg that feeds
-   R15**. The divider resistors from Step 3 stay on the upper part.
+   upper part up slightly so the two ends can't touch. The divider wire stays on the upper
+   part. **Don't cut the R15 leg** (that's the buzzer).
 2. **Check with continuity:** R16's U1-side pad must **no longer** beep with the U1 leg;
-   R16 must still be connected to Q6. Same for R15 / Q5. Don't rely on looks: the first
-   unit's cut was so clean that it is hard to see in photo 7, but continuity confirmed it.
-3. Solder the relay wires:
+   R16 must still be connected to Q6. Don't rely on looks: the first unit's cut was so clean
+   that it is hard to see in photo 7, but continuity confirmed it.
+3. Solder **GPIO5** to **R16's U1-side pad**. Optional: 10 kΩ GPIO5 → G keeps the relay off
+   while the ESP boots.
 
-| Display board point | ESP32-C3 Super Mini | Purpose |
-|---|---|---|
-| **R16, U1-side pad** | **GPIO5**, + **10 kΩ GPIO5 → G** | Main relay (white) via Q6 |
-| **R15, U1-side pad** | **GPIO4**, + **10 kΩ GPIO4 → G** | Second relay (yellow) via Q5 |
-
-The 10 kΩ pull-downs keep both relays off while the ESP boots.
-
-> **Keep it reversible:** cut each leg cleanly at one point, so it can be soldered back to its
+> **Keep it reversible:** cut the leg cleanly at one point, so it can be soldered back to its
 > pad later (see [Reverting the conversion](#reverting-the-conversion)).
 
 Optional test: plug in, switch ON with the remote. The display shows ON and the log shows
@@ -407,20 +396,18 @@ switches the heater **Off**. But frequent dropouts make the heater turn off unex
 
 ---
 
-## Step 5: Relay tests and first heating
+## Step 5: Relay test and first heating
 
 1. Plug the heater in (no USB on the ESP). **Setup mode** is still on.
-2. **Relay tests** (smart plug on the heater): switch **Relay test: main (white)** on →
-   relay click, full power. Off again. Then your LOW pattern: for `both`, main + second; for
-   `second`, second alone → about half power. Each test switches itself off after 2 minutes.
+2. **Relay test** (smart plug on the heater): switch **Relay test** on → relay click, about
+   2.4 kW on the plug. It switches itself off after 2 minutes.
 3. **Temperature:** "Heater sensor temperature" shows a plausible room value
    (see [calibration](#calibrating-the-temperature-sensor)).
 4. Switch **Setup mode off**.
 5. **Heat:** set mode **Heat** with a target above room temperature → relay clicks, heater
    warms, display switches **ON**. The log shows `SYNC: ... sending ON/OFF` and then
    `U1 outputs: heat=1`.
-6. **Power level Low** → the heater drops to about half (plug), and if `ir_level` is set the
-   display's level follows.
+6. *(optional)* **Power level Low** → the relay switches on and off every 2.5 minutes.
 7. **Off:** relays click off, display goes to **standby**.
 8. **Safety checks, do all of them:**
    - Restart the ESP from Home Assistant while heating → it must come back **Off** and the
@@ -433,9 +420,8 @@ switches the heater **Off**. But frequent dropouts make the heater turn off unex
 
 ## Photos of the first build (version 1)
 
-These show the first unit (version 1: one cut, no U1 read-back, no second relay). The
-version 2 build adds the second cut (R15 leg), the GPIO4 wire on R15 and the two dividers
-on the U1 legs.
+These show the first unit (version 1: no U1 read-back). Version 2 adds the divider:
+a wire from the cut U1 leg, 470 Ω to GPIO10, 910 Ω from GPIO10 to G.
 
 Wire colours used on the first unit:
 
@@ -458,8 +444,8 @@ green on GPIO3
 <img src="photos/02-esp32-c3-wiring.jpg" width="420" alt="ESP32-C3 Super Mini with six wires soldered">
 
 **3. R16 / Q6 (blue wire) and the NTC connector (green wire on the upper pin, next to C5)**.
-R15 / Q5 are just left of R16 / Q6; R17 sits next to the 4-wire cable to the power board
-(yellow, white, red, black) on the right
+R15 / Q5 / R17 (the buzzer line, left alone) are just left of R16 / Q6; the 4-wire cable to
+the power board (yellow, white, red, black) is on the right
 
 <img src="photos/03-r16-q6-ntc-and-cable.jpg" width="420" alt="Blue wire on R16, green wire on the NTC connector">
 
@@ -484,12 +470,12 @@ R15 / Q5 are just left of R16 / Q6; R17 sits next to the 4-wire cable to the pow
 
 The ESP switches the relays itself; U1 only runs the display (and still reads the remote).
 In version 1 the ESP had to **remember** whether U1 was ON, because the power button is a
-toggle. In version 2 it **reads U1's relay legs**, so it always knows:
+toggle. In version 2 it **reads U1's relay leg**, so it always knows:
 
-- **U1 heat output** or **U1 low output** on → U1 is ON (that's why U1's own set temperature
-  must be at 45 °C). **U1 low output** on → U1 is in LOW.
+- **U1 heat output** on → U1 is ON (that's why U1's own set temperature must be above the
+  room: at 45 °C). Changes shorter than 1 s are ignored.
 - When Home Assistant changes Heat / Off and U1 doesn't match, the ESP sends the ON/OFF code
-  once and waits up to 6 s for U1's legs to confirm. Same for HIGH/LOW (if `ir_level` is set).
+  once and waits up to 8 s for U1's leg to confirm. U1 beeps, like with the remote.
 - Reaching the target temperature doesn't send anything: the display stays ON while the
   thermostat idles.
 - If U1 doesn't follow a code, the ESP **doesn't keep trying** (that could toggle the display
@@ -499,7 +485,7 @@ toggle. In version 2 it **reads U1's relay legs**, so it always knows:
 
 **Follow the original remote** (switch, off by default):
 - **On:** a remote press is followed. Remote ON → Heat (refused if there's no valid
-  temperature reading), remote OFF → Off, HIGH/LOW → Power level. U1 switching itself off
+  temperature reading), remote OFF → Off. U1 switching itself off
   (its timer or open-window cut-off) also turns the heater Off.
 - **Off:** the remote is ignored and the ESP puts U1 back to what Home Assistant says.
 - Don't use UP/DOWN on the remote: they change **U1's** set temperature, not the thermostat's.
@@ -508,11 +494,10 @@ toggle. In version 2 it **reads U1's relay legs**, so it always knows:
 Log lines to look for:
 
 ```
-U1 outputs: heat=0 low=0 -> U1 not heating
 SYNC: mode=HEAT, U1 off -> sending ON/OFF
 ir: sending NEC address 0xFF00 command 0xAD52
-U1 outputs: heat=1 low=0 -> U1 heating, HIGH
-relay: main ON
+U1 heat output: ON
+relay: relay ON
 ```
 
 ### Boot behaviour
@@ -530,15 +515,16 @@ thermostat's target.
 
 ## Power level and energy
 
-- **Power level** (`select`, High / Low) is remembered across reboots. In Low the ESP drives
-  the relays in the pattern you set in `low_power_relays`.
-- The second relay only switches while the main relay is off (the ESP drops main for
-  ~0.3 s, changes the second relay, then restores main), so in design A it never switches the
-  heating current.
-- **Power (estimated)** is `power_high_w` / `power_low_w` while the relays are on, 0 W
-  otherwise. **Energy (estimated)** integrates it (kWh, `total_increasing`) and can go
-  straight into the Home Assistant **Energy dashboard** as an individual device. Set both
-  values to what your smart plug measured in Step 3.
+- **Power level** (`select`, High / Low) is remembered across reboots.
+- **High:** the relay follows the thermostat.
+- **Low:** while the thermostat wants heat, the relay is on for `low_on_time` and off for
+  `low_off_time` (default 150 s / 150 s → half power on average). The panel heats in
+  full-power bursts; the relay (30 A) switches 12 times an hour. Change both times in the
+  substitutions to set another share (e.g. 100 s / 200 s ≈ one third).
+- **Power (estimated)** is `power_high_w` while the relay is on, 0 W otherwise.
+  **Energy (estimated)** integrates it (kWh, `total_increasing`) and can go straight into
+  the Home Assistant **Energy dashboard** as an individual device. Set `power_high_w` to
+  what your smart plug measures.
 
 ---
 
@@ -562,13 +548,11 @@ about 32 °C**. Fine for room temperature; the config forces the heater Off abov
 
 A version 1 heater already has the R16 leg cut, GPIO5 on R16, NTC and IR wired.
 
-1. Add the R16-leg divider (10 kΩ from the **cut U1 leg** to GPIO10, 15 kΩ GPIO10 → G).
-2. Add the R15-leg divider (10 kΩ → GPIO1, 15 kΩ → G) **before** cutting that leg, do the
-   [Step 3](#step-3-setup-checks-nothing-cut-yet) checks (the HIGH/LOW check works as long
-   as the R15 leg is still connected; with R16 already cut only yellow will click), then cut
-   the R15 leg and wire GPIO4 (+ 10 kΩ to G) to R15's pad as in Step 4.
-3. Flash [`cosmic-beam.yaml`](cosmic-beam.yaml) with the same `name`, so Home Assistant keeps
-   the entities. It starts in **Setup mode**: switch it off after the Step 5 tests.
+1. Heater unplugged. Add the divider: a wire from the **cut U1 leg** (upper part), 470 Ω to
+   **GPIO10**, 910 Ω from GPIO10 to G (or another pair with the same ratio, see Parts).
+2. Flash [`cosmic-beam.yaml`](cosmic-beam.yaml) with the same `name`, so Home Assistant keeps
+   the entities, and your own secret names. It starts in **Setup mode**: check the read-back
+   (Step 3, point 3), then switch it off.
 
 The `Display: resync` button and the stored display belief of version 1 are gone; the old
 entities can be deleted in Home Assistant.
@@ -577,28 +561,28 @@ entities can be deleted in Home Assistant.
 
 ## Reverting the conversion
 
-The conversion is reversible if you cut the two U1 legs cleanly. Nothing else on the
+The conversion is reversible if you cut the U1 leg cleanly. Nothing else on the
 original board is modified: the other ESP wires are only soldered to existing pads and
 listen-only points.
 
-1. Heater unplugged. Desolder the ESP wires and the four resistors from the `VDD`, `VSS`,
-   R16, R15, NTC, IR receiver points and the two U1 legs.
-2. Bend each cut leg back down and solder it to its pad (add a short piece of thin wire if
+1. Heater unplugged. Desolder the ESP wires and the divider from the `VDD`, `VSS`, R16, NTC,
+   IR receiver points and the U1 leg.
+2. Bend the cut leg back down and solder it to its pad (add a short piece of thin wire if
    the gap is too wide).
-3. Check with the multimeter: R16's and R15's U1-side pads must **beep with their U1 legs**
-   again.
+3. Check with the multimeter: R16's U1-side pad must **beep with the U1 leg** again.
 4. Plug the heater in and test with the original remote: ON gives a relay click and heat,
-   HIGH/LOW changes the power, OFF switches it off, and the display behaves as before.
+   OFF switches it off, and the display behaves as before.
 
 A rough cut (pads torn up, a leg broken off) is harder to undo; in that case use a short
-wire from the U1 leg to the R16 / R15 pad.
+wire from the U1 leg to the R16 pad.
 
 ---
 
 ## Known limitations
 
-- **Not tested on hardware yet** (version 2.0 draft). The relay and read-back logic follows
-  the measurements above; the Step 3 checks confirm it on your board before the ESP takes over.
+- **Version 2.1 is a draft:** Setup mode, the read-back and the relay test are verified on
+  the second unit; normal heating with the read-back still to be confirmed.
+- **No steady half power:** the power board has one on/off relay. Low pulses it.
 - **U1's set temperature must be at 45 °C**, otherwise U1 stops reporting heat when the room
   is warmer than its setting. The ESP then raises **U1 sync problem** (the display may be
   wrong; heating itself is never affected, the ESP drives the relays).
@@ -623,9 +607,10 @@ wire from the U1 leg to the R16 / R15 pad.
 | Heater heats regardless of the ESP | A U1 leg still connected (cut on the wrong leg), or a solder bridge on Q6 / Q5. Unplug and check with continuity. |
 | **U1 sync problem** on, log "U1 does not report heating after ON" | U1's own set temperature is below the room temperature. Set it to 45 °C (Step 3), then **U1: resync**. |
 | **U1 sync problem**, log "U1 still heating after OFF" | Child lock on (SWITCH + ON/OFF on the remote toggles it). |
-| U1 outputs never change in the log | Divider wired to the wrong side of the cut, or to the R16/R15 pad instead of the U1 leg. Measure the leg: ~5 V while U1 heats, ~3 V on the GPIO. |
-| Low power runs at full power | `low_power_relays` is `both` but your heater is design B: set `second`. |
-| Low power gives no heat at all | `low_power_relays` is `second` but your heater is design A: set `both`. |
+| U1 heat output never changes | Divider wired to the wrong side of the cut, or to the R16 pad instead of the U1 leg, or a short between the two resistors. Measure the leg: ~5 V while U1 heats, ~3.3 V on GPIO10. |
+| U1 heat output flickers on/off | Loose joint or touching resistor leads at the divider. Insulate each joint. |
+| Heater doesn't beep anymore | The R15 leg (buzzer) was cut: solder it back. Only the R16 leg is cut. |
+| No `Received NEC` lines in the log | GPIO7 isn't on the IR receiver's OUT leg. |
 | Relay only clicks the first time | Thermostat minimum times. This config uses 5 s. |
 | Temperature ~4 °C off | Recalibrate (see above). |
 | ESP boot-loops right after flashing a used board | Flash encryption / old firmware: `erase-flash --force` in download mode, then flash again. |
@@ -638,6 +623,7 @@ wire from the U1 leg to the R16 / R15 pad.
 
 | Version | Date | Changes |
 |---|---|---|
+| **2.1** (draft) | Dec 2026 | Corrected after measuring the second heater: the power board has **one relay**; the yellow wire (Q5/R15) is the **buzzer**, not a low-power relay. Second relay, GPIO4, GPIO1 and `low_power_relays` removed; the R15 leg stays connected so U1 keeps beeping. **Low** now pulses the relay (`low_on_time` / `low_off_time`). Read-back divider 470 Ω / 910 Ω (any ~1:2 pair), 1 s debounce on U1's leg. Quiet `setup_guard`. README: power board parts, captured remote codes. |
 | **2.0** (draft) | Dec 2026 | Second heater build. **Reads U1's relay legs** (10k/15k dividers on GPIO10 / GPIO1) instead of remembering the display state: no stored belief, no resync needed, a restart can't invert the display. **Low power**: second relay (yellow, Q5/R15) on GPIO4, `Power level` High/Low, `low_power_relays` for the two possible power-board designs, second relay only switched without load. **Setup mode** (new devices): listen-only, remote code capture (`dump: nec`), relay tests with auto-off. Optional **follow the original remote**. U1 set temperature to max (button, optional after power cuts). **Estimated power / energy** sensors. ESP chip temperature with 90 °C cutoff. `project` version shown in Home Assistant, restart button. Old config kept as `cosmic-beam-v1.yaml`. |
 | **1.0** | Nov 2026 | First build (living-room heater). One cut (R16 leg), main relay on GPIO5, NTC on GPIO3, display kept in step by sending the power code and remembering U1's state (`Display: resync` button), safety logic (boot Off with remembered target, 3 h limit, sensor fault, HA unreachable). |
 
