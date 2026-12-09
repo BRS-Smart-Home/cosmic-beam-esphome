@@ -1,9 +1,10 @@
-# Blumfeldt (Klarstein) Cosmic Beam → ESPHome smart heater
+# Blumfeldt Cosmic Beam 2400 W (manual, non-smart) → full smart heater with ESPHome
 
 **Version 2.2** (draft, tested on the second heater in Setup mode) · [Version history](#version-history)
 
-Turn the **non-smart** (remote-only) Blumfeldt (Klarstein) Cosmic Beam infrared heater into a local
-Home Assistant thermostat with an **ESP32-C3 Super Mini** and ESPHome. No cloud, no Tuya.
+Convert the **manual, non-smart** (remote-only) Blumfeldt Cosmic Beam **2400 W** ceiling/wall
+infrared heater (item **10031977**) into a **full smart device**: a local Home Assistant
+thermostat with an **ESP32-C3 Super Mini** and ESPHome. No cloud, no Tuya.
 
 What you get:
 
@@ -62,7 +63,7 @@ What you get:
 
 | Item | Value |
 |---|---|
-| Heater | Blumfeldt (Klarstein) Cosmic Beam, **non-smart** version (IR remote only) |
+| Heater | Blumfeldt (Klarstein / Chal-Tec) **Cosmic Beam, "Ceiling Infrared Heater Black 2400W"**, item **10031977**, 220–240 V 50/60 Hz, rated 2400 W. **Non-smart** version: IR remote only, the remote's Eco button only stops the display animation |
 | Display / control board | Marked **`ZD-90F PCB V1.2 THC-B 2020/4/5`** (black front, green back) |
 | Original controller | **U1**, 20-pin SOP chip with a sticker (`0106E1 GY-24H` on the first unit) |
 | Connector to power board | **4-pin** (black, red, white, yellow) + **2-pin** (temperature sensor) |
@@ -116,12 +117,10 @@ So the element is either fully on (~2.38 kW) or off. Measured on the second unit
 smart plug, in every combination of white and yellow (yellow alone, both together for
 10 minutes): yellow never changes the heating power, it only clicks the buzzer.
 
-The remote's Eco / HIGH-LOW button doesn't change the heating power on this model: with one
-on/off relay there is no steady half power. What it does is not fully known. In tests the
-Eco press did not show up as an NEC code, U1 never drove the buzzer/second line differently,
-and its heat leg stayed on. It may only change the display (for example turn off the
-screen animation) or U1's own thermostat behaviour on this model. The **smart**
-(Tuya) version does show a steady half power in Eco; its electronics are different.
+The remote's Eco / HIGH-LOW button doesn't change the heating power on this model (one
+on/off relay, no steady half power): on the 2400 W non-smart model it only **stops the
+display animation**. The **smart** (Tuya) version does have a real Eco with steady half
+power; its electronics are different.
 This config offers an optional **Low** that pulses the relay instead
 (see [Power level and energy](#power-level-and-energy)).
 
@@ -628,7 +627,7 @@ wire from the U1 leg to the R16 pad.
 
 | Version | Date | Changes |
 |---|---|---|
-| **2.2** (draft) | Dec 2026 | **Low: on time** / **Low: off time** are now settings in Home Assistant (minutes, remembered) instead of substitutions. README: what the remote's Eco button may do on this model. |
+| **2.2** (draft) | Dec 2026 | **Low: on time** / **Low: off time** are now settings in Home Assistant (minutes, remembered) instead of substitutions. README: model named (Cosmic Beam 2400 W, item 10031977, non-smart), the remote's Eco button only stops the display animation. |
 | **2.1** (draft) | Dec 2026 | Corrected after measuring the second heater: the power board has **one relay**; the yellow wire (Q5/R15) is the **buzzer**, not a low-power relay. Second relay, GPIO4, GPIO1 and `low_power_relays` removed; the R15 leg stays connected so U1 keeps beeping. **Low** now pulses the relay. Read-back divider 470 Ω / 910 Ω (any ~1:2 pair), 1 s debounce on U1's leg. Quiet `setup_guard`. README: power board parts, captured remote codes. |
 | **2.0** (draft) | Dec 2026 | Second heater build. **Reads U1's relay legs** (10k/15k dividers on GPIO10 / GPIO1) instead of remembering the display state: no stored belief, no resync needed, a restart can't invert the display. **Low power**: second relay (yellow, Q5/R15) on GPIO4, `Power level` High/Low, `low_power_relays` for the two possible power-board designs, second relay only switched without load. **Setup mode** (new devices): listen-only, remote code capture (`dump: nec`), relay tests with auto-off. Optional **follow the original remote**. U1 set temperature to max (button, optional after power cuts). **Estimated power / energy** sensors. ESP chip temperature with 90 °C cutoff. `project` version shown in Home Assistant, restart button. Old config kept as `cosmic-beam-v1.yaml`. |
 | **1.0** | Nov 2026 | First build (living-room heater). One cut (R16 leg), main relay on GPIO5, NTC on GPIO3, display kept in step by sending the power code and remembering U1's state (`Display: resync` button), safety logic (boot Off with remembered target, 3 h limit, sensor fault, HA unreachable). |
