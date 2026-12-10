@@ -1,5 +1,5 @@
 # Blumfeldt (Klarstein) Cosmic Beam (non-smart, display board "ZD-90F") -> ESPHome thermostat
-# Version 2.3 - board: ESP32-C3 Super Mini
+# Version 2.4 - board: ESP32-C3 Super Mini
 # Full guide, wiring and safety notes: README.md
 #
 # Wiring summary (one U1 leg cut - see README, Step 4):
@@ -37,6 +37,9 @@ substitutions:
   ir_power: "0xAD52"      # ON/OFF (toggle)
   ir_set: "0x0000"        # SET
   ir_up: "0x0000"         # UP
+  # The remote's Eco button: on this model it only switches the display animation
+  # on/off (toggle). Find it with "IR test" in Setup mode (README Step 3).
+  ir_display: "0x0000"
   # Push U1's own set temperature to the maximum after every real power cut. Only needed
   # if U1 forgets it (README Step 3). Needs ir_set and ir_up.
   u1_set_max_at_power_on: "false"
@@ -46,7 +49,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: brs-smart-home.cosmic-beam
-    version: "2.3"
+    version: "2.4"
   on_boot:
     - priority: 800
       then:
@@ -136,6 +139,9 @@ globals:
   - id: last_preset_low  # preset seen at the last state update (true = Eco)
     type: bool
     initial_value: 'false'
+  - id: anim_on          # display animation state (assumed: U1 starts with it on)
+    type: bool
+    initial_value: 'true'
   - id: pulse_on         # Low: true during the "on" part of the cycle
     type: bool
     initial_value: 'true'
@@ -182,6 +188,17 @@ binary_sensor:
       - delayed_on_off: 1s   # ignore short blips
     on_state:
       - script.execute: u1_changed
+    # U1 always switches on with the animation running: start the auto-off timer
+    on_press:
+      - globals.set:
+          id: anim_on
+          value: 'true'
+      - script.execute: anim_auto_off
+    on_release:
+      - script.stop: anim_auto_off
+      - globals.set:
+          id: anim_on
+          value: 'true'
 
   - platform: template
     name: "Heating"
@@ -337,8 +354,22 @@ select:
           then:
             - script.execute: low_pulse
 
-# ---------- Low cycle times (set in Home Assistant) ----------
+# ---------- Settings (set in Home Assistant) ----------
 number:
+  - platform: template
+    id: anim_off_after
+    name: "Animation off after"
+    icon: mdi:timer-outline
+    entity_category: config
+    unit_of_measurement: s
+    min_value: 5
+    max_value: 600
+    step: 5
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 20
+
   - platform: template
     id: low_on_min
     name: "Low: on time"
@@ -367,8 +398,43 @@ number:
     restore_value: true
     initial_value: ${low_off_min}
 
+# ---------- IR test (find remote codes by sending them) ----------
+text:
+  - platform: template
+    id: ir_test_code
+    name: "IR test: code"
+    icon: mdi:remote
+    entity_category: diagnostic
+    mode: text
+    optimistic: true
+    initial_value: "0x0000"
+
 # ---------- Switches ----------
 switch:
+  # Display animation on the heater's screen (the remote's Eco button)
+  - platform: template
+    id: display_anim
+    name: "Display animation"
+    icon: mdi:animation-play-outline
+    lambda: 'return id(anim_on);'
+    turn_on_action:
+      - script.execute:
+          id: anim_set
+          want: true
+    turn_off_action:
+      - script.execute:
+          id: anim_set
+          want: false
+
+  # Switch the animation off by itself, "Animation off after" seconds after U1 turns on
+  - platform: template
+    id: anim_auto
+    name: "Animation auto off"
+    icon: mdi:animation-outline
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
   # Setup mode: no relay switching by the thermostat, no codes sent on its own.
   # ON for a newly flashed device. Relay tests only work here.
   - platform: template
@@ -730,8 +796,56 @@ script:
                 value: 'false'
             - script.execute: request_sync
 
+  # Display animation: send the Eco code only when the state has to change.
+  # Works only while U1 (the display) is ON.
+  - id: anim_set
+    mode: queued
+    max_runs: 2
+    parameters:
+      want: bool
+    then:
+      - if:
+          condition:
+            lambda: |-
+              if (${ir_display} == 0) { ESP_LOGW("anim", "ir_display code not set yet (README Step 3)"); return false; }
+              if (!id(u1_main).state) { ESP_LOGI("anim", "Display is off - nothing to change"); return false; }
+              return want != id(anim_on);
+          then:
+            - script.execute:
+                id: tx_code
+                command: !lambda 'return ${ir_display};'
+            - script.wait: tx_code
+            - lambda: |-
+                id(anim_on) = want;
+                ESP_LOGI("anim", "Display animation %s", want ? "ON" : "OFF");
+                id(display_anim).publish_state(want);
+
+  - id: anim_auto_off
+    mode: restart
+    then:
+      - delay: !lambda 'return (uint32_t) (id(anim_off_after).state * 1000.0f);'
+      - if:
+          condition:
+            lambda: 'return id(anim_auto).state && !id(setup_mode).state;'
+          then:
+            - script.execute:
+                id: anim_set
+                want: false
+
 # ---------- Buttons ----------
 button:
+  - platform: template
+    name: "IR test: send"
+    icon: mdi:send
+    entity_category: diagnostic
+    on_press:
+      - lambda: |-
+          const std::string &t = id(ir_test_code).state;
+          uint32_t c = strtoul(t.c_str(), nullptr, 16);
+          if (c == 0 || c > 0xFFFF) { ESP_LOGW("ir", "IR test: '%s' is not a 16-bit hex code like 0xBE41", t.c_str()); return; }
+          ESP_LOGI("ir", "IR test: sending 0x%04X - watch the display", (unsigned) c);
+          id(tx_code).execute((int) c);
+
   - platform: restart
     name: "Restart"
     entity_category: config

@@ -1,6 +1,6 @@
 # Blumfeldt Cosmic Beam 2400 W (manual, non-smart) → full smart heater with ESPHome
 
-**Version 2.3** (draft, tested on the second heater in Setup mode) · [Version history](#version-history)
+**Version 2.4** (draft, tested on the second heater in Setup mode) · [Version history](#version-history)
 
 Convert the **manual, non-smart** (remote-only) Blumfeldt Cosmic Beam **2400 W** ceiling/wall
 infrared heater (item **10031977**) into a **full smart device**: a local Home Assistant
@@ -16,6 +16,8 @@ What you get:
 - The heater's **original LED display keeps working** and follows Heat / Off. The ESP
   **reads U1's own relay outputs**, so it always knows what the display shows. No guessing
   and no "resync" needed.
+- **Display animation** switch on the device card, and **auto off** a set time after the
+  heater switches on (default 20 s), e.g. for a bedroom
 - *(optional)* the **original remote keeps working**: ON/OFF presses switch the heater in
   Home Assistant too, and the heater still **beeps** like the original
 - **Estimated power and energy** sensors for the Home Assistant Energy dashboard
@@ -50,13 +52,14 @@ What you get:
 9. [Step 5: Relay test and first heating](#step-5-relay-test-and-first-heating)
 10. [Photos of the first build (version 1)](#photos-of-the-first-build-version-1)
 11. [How the ESP and U1 stay in step](#how-the-esp-and-u1-stay-in-step)
-12. [Power level and energy](#power-level-and-energy)
-13. [Calibrating the temperature sensor](#calibrating-the-temperature-sensor)
-14. [Upgrading a version 1 build](#upgrading-a-version-1-build)
-15. [Reverting the conversion](#reverting-the-conversion)
-16. [Known limitations](#known-limitations)
-17. [Troubleshooting](#troubleshooting)
-18. [Version history](#version-history)
+12. [Display animation](#display-animation)
+13. [Power level and energy](#power-level-and-energy)
+14. [Calibrating the temperature sensor](#calibrating-the-temperature-sensor)
+15. [Upgrading a version 1 build](#upgrading-a-version-1-build)
+16. [Reverting the conversion](#reverting-the-conversion)
+17. [Known limitations](#known-limitations)
+18. [Troubleshooting](#troubleshooting)
+19. [Version history](#version-history)
 
 ---
 
@@ -335,6 +338,13 @@ Plug the heater in. Open the device's **logs** in the ESPHome Device Builder.
 5. **Check the IR path.** Press **U1: send ON/OFF code** in Home Assistant: the display must
    toggle, and the log shows the ESP's own code coming back in as `Received NEC`.
 
+6. **Find the display animation code** (the remote's Eco button only switches the screen
+   animation on this model). With the display ON, type a code in **IR test: code**
+   (diagnostic), press **IR test: send** and watch the screen. Candidates seen from the
+   remote: `0xBE41`, `0xBF40`. The code that stops/starts the animation goes into
+   `ir_display`. If none works, change `dump: nec` to `dump: all` in `remote_receiver`,
+   install, press Eco on the remote and read the log; switch back afterwards.
+
 Update the substitutions and install the config again (wirelessly).
 
 ---
@@ -517,6 +527,19 @@ thermostat's target.
 
 ---
 
+## Display animation
+
+- **Display animation** (switch on the device card) turns the screen animation on or off
+  by sending the Eco code into U1. It only works while the display is ON.
+- U1 always switches on with the animation running. With **Animation auto off** on
+  (default), the ESP turns it off **Animation off after** seconds later (default 20 s,
+  5–600 s). Both are settings in Home Assistant.
+- The ESP doesn't read the animation back: it assumes "on" every time U1 switches on and
+  keeps track of its own codes. A press on the remote's Eco button isn't seen, so the
+  switch can be wrong until the next time the display turns on.
+
+---
+
 ## Power level and energy
 
 - The power level is the heater's **preset** in Home Assistant (like the smart model's
@@ -631,6 +654,7 @@ wire from the U1 leg to the R16 pad.
 
 | Version | Date | Changes |
 |---|---|---|
+| **2.4** (draft) | Dec 2026 | **Display animation** switch on the card (sends the remote's Eco code, `ir_display`), **Animation auto off** with **Animation off after** (default 20 s after the display turns on). **IR test: code / send** to try remote codes from Home Assistant. |
 | **2.3** (draft) | Dec 2026 | Power level moved onto the heater card as **presets: Boost (High) / Eco (Low)**, like the smart model; the separate Power level entity is gone (kept internally to remember the choice). Switching preset keeps your target temperature. The old "Home" preset is gone. |
 | **2.2** (draft) | Dec 2026 | **Low: on time** / **Low: off time** are now settings in Home Assistant (minutes, remembered) instead of substitutions. README: model named (Cosmic Beam 2400 W, item 10031977, non-smart), the remote's Eco button only stops the display animation. |
 | **2.1** (draft) | Dec 2026 | Corrected after measuring the second heater: the power board has **one relay**; the yellow wire (Q5/R15) is the **buzzer**, not a low-power relay. Second relay, GPIO4, GPIO1 and `low_power_relays` removed; the R15 leg stays connected so U1 keeps beeping. **Low** now pulses the relay. Read-back divider 470 Ω / 910 Ω (any ~1:2 pair), 1 s debounce on U1's leg. Quiet `setup_guard`. README: power board parts, captured remote codes. |
