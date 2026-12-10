@@ -1,5 +1,5 @@
 # Blumfeldt (Klarstein) Cosmic Beam (non-smart, display board "ZD-90F") -> ESPHome thermostat
-# Version 2.5 - board: ESP32-C3 Super Mini
+# Version 2.6 - board: ESP32-C3 Super Mini
 # Full guide, wiring and safety notes: README.md
 #
 # Wiring summary (one U1 leg cut - see README, Step 4):
@@ -50,7 +50,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: brs-smart-home.cosmic-beam
-    version: "2.5"
+    version: "2.6"
   on_boot:
     - priority: 800
       then:
