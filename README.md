@@ -71,7 +71,7 @@ What you get:
 7. [Step 3: Setup checks, nothing cut yet](#step-3-setup-checks-nothing-cut-yet)
 8. [Step 4: Cut the U1 leg and wire the relay](#step-4-cut-the-u1-leg-and-wire-the-relay)
 9. [Step 5: Relay test and first heating](#step-5-relay-test-and-first-heating)
-10. [Photos of the first build (version 1)](#photos-of-the-first-build-version-1)
+10. [Photos](#photos)
 11. [How the ESP and U1 stay in step](#how-the-esp-and-u1-stay-in-step)
 12. [Display animation](#display-animation)
 13. [Power level and energy](#power-level-and-energy)
@@ -452,7 +452,7 @@ switches the heater **Off**. But frequent dropouts make the heater turn off unex
 
 ---
 
-## Photos of the first build (version 1)
+## Photos
 
 These show the first unit (version 1: no U1 read-back). Version 2 adds the divider:
 a wire from the cut U1 leg, 470 Ω to GPIO10, 910 Ω from GPIO10 to G.
