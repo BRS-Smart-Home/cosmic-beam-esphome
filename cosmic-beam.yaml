@@ -38,8 +38,8 @@ substitutions:
   ir_set: "0x0000"        # SET
   ir_up: "0x0000"         # UP
   # The remote's Eco button: on this model it only switches the display animation
-  # on/off (toggle). Find it with "IR test" in Setup mode (README Step 3).
-  ir_display: "0x0000"
+  # on/off (toggle). Decoded on unit 2; 0x0000 switches the feature off.
+  ir_display: "0xB649"
   # Push U1's own set temperature to the maximum after every real power cut. Only needed
   # if U1 forgets it (README Step 3). Needs ir_set and ir_up.
   u1_set_max_at_power_on: "false"

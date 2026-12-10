@@ -153,8 +153,8 @@ exactly "U1 / display is ON". Step 3 shows how to set it.
 - OUT has only a **weak pull-up**: short-circuit current OUT → VSS measured **0.06 mA**,
   so an ESP32 pin can listen to it and pull it low directly.
 - The remote uses NEC, **address `0xFF00`**. Power button (toggle) = command **`0xAD52`**.
-  Also seen: `0xBB44` (UP or DOWN, repeats while held), `0xBE41`, `0xBF40`. The Eco
-  button did not show up as NEC.
+  Also seen: `0xBB44` (UP or DOWN, repeats while held), `0xBE41`, `0xBF40`, and the
+  Eco button (display animation on/off) = **`0xB649`** (decoded from a raw capture).
 
 ### Remote buttons (from the manual)
 
@@ -338,12 +338,11 @@ Plug the heater in. Open the device's **logs** in the ESPHome Device Builder.
 5. **Check the IR path.** Press **U1: send ON/OFF code** in Home Assistant: the display must
    toggle, and the log shows the ESP's own code coming back in as `Received NEC`.
 
-6. **Find the display animation code** (the remote's Eco button only switches the screen
-   animation on this model). With the display ON, type a code in **IR test: code**
-   (diagnostic), press **IR test: send** and watch the screen. Candidates seen from the
-   remote: `0xBE41`, `0xBF40`. The code that stops/starts the animation goes into
-   `ir_display`. If none works, change `dump: nec` to `dump: all` in `remote_receiver`,
-   install, press Eco on the remote and read the log; switch back afterwards.
+6. **Display animation code.** The remote's Eco button (display animation on/off) is NEC
+   address `0xFF00`, command **`0xB649`**, already set as `ir_display`. Its frame is
+   often not decoded as NEC in the log (the start gets clipped); to see it, change
+   `dump: nec` to `dump: all`, press Eco and decode the `Pronto` line. Check it with
+   **IR test: code** = `0xB649` + **IR test: send** while the display is ON.
 
 Update the substitutions and install the config again (wirelessly).
 
@@ -654,7 +653,7 @@ wire from the U1 leg to the R16 pad.
 
 | Version | Date | Changes |
 |---|---|---|
-| **2.4** (draft) | Dec 2026 | **Display animation** switch on the card (sends the remote's Eco code, `ir_display`), **Animation auto off** with **Animation off after** (default 20 s after the display turns on). **IR test: code / send** to try remote codes from Home Assistant. |
+| **2.4** (draft) | Dec 2026 | **Display animation** switch on the card (sends the remote's Eco code, `ir_display`), **Animation auto off** with **Animation off after** (default 20 s after the display turns on). **IR test: code / send** to try remote codes from Home Assistant. Eco button decoded: `0xB649` (default `ir_display`). |
 | **2.3** (draft) | Dec 2026 | Power level moved onto the heater card as **presets: Boost (High) / Eco (Low)**, like the smart model; the separate Power level entity is gone (kept internally to remember the choice). Switching preset keeps your target temperature. The old "Home" preset is gone. |
 | **2.2** (draft) | Dec 2026 | **Low: on time** / **Low: off time** are now settings in Home Assistant (minutes, remembered) instead of substitutions. README: model named (Cosmic Beam 2400 W, item 10031977, non-smart), the remote's Eco button only stops the display animation. |
 | **2.1** (draft) | Dec 2026 | Corrected after measuring the second heater: the power board has **one relay**; the yellow wire (Q5/R15) is the **buzzer**, not a low-power relay. Second relay, GPIO4, GPIO1 and `low_power_relays` removed; the R15 leg stays connected so U1 keeps beeping. **Low** now pulses the relay. Read-back divider 470 Ω / 910 Ω (any ~1:2 pair), 1 s debounce on U1's leg. Quiet `setup_guard`. README: power board parts, captured remote codes. |
