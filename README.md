@@ -659,9 +659,10 @@ wire from the U1 leg to the R16 pad.
 
 ## Known limitations
 
-- **Tested on two units** (same model, same board revision). Verified on unit 2: Setup
-  mode, read-back, relay test, heating with the display in step, display animation and its
-  auto off. The Eco preset (pulsed Low) is the least tested part: report issues.
+- **Tested on two units** (same model, same board revision). Verified on both: read-back,
+  heating with the display in step, display animation and its auto off (the animation code
+  doesn't affect heating). Unit 1 also: follow the original remote. Unit 2 also: Setup mode
+  and relay test. The Eco preset (pulsed Low) is the least tested part: report issues.
 - **No steady half power:** the power board has one on/off relay. Low pulses it.
 - **U1's set temperature must be at 45 °C**, otherwise U1 stops reporting heat when the room
   is warmer than its setting. The ESP then raises **U1 sync problem** (the display may be
@@ -703,7 +704,7 @@ wire from the U1 leg to the R16 pad.
 
 | Version | Date | Changes |
 |---|---|---|
-| **2.5** | Dec 2026 | Unit 1 (living room) upgraded to version 2. Divider alternative with **three equal resistors** (1 on the U1 side, 2 in series on the G side; unit 1 uses 3 × 910 Ω). Photos of unit 1's display board with the white U1-leg wire and its 3 × 910 Ω divider; one wire-colour table for both units (GPIO6 + GPIO7 bridged, one orange IR wire). Firmware unchanged apart from the version number. |
+| **2.5** | Dec 2026 | Unit 1 (living room) upgraded to version 2. Divider alternative with **three equal resistors** (1 on the U1 side, 2 in series on the G side; unit 1 uses 3 × 910 Ω). Photos of unit 1's display board with the white U1-leg wire and its 3 × 910 Ω divider; one wire-colour table for both units (GPIO6 + GPIO7 bridged, one orange IR wire). Firmware unchanged apart from the version number. Unit 1 tested on v2.5: read-back, follow the original remote, display animation auto off. |
 | **2.4** | Dec 2026 | **Display animation** switch on the card (sends the remote's Eco code, `ir_display`), **Animation auto off** with **Animation off after** (default 20 s after the display turns on). **IR test: code / send** to try remote codes from Home Assistant. Eco button decoded: `0xB649` (default `ir_display`). README: "At a glance" summary, remote code table, photo of the version 2 ESP wiring with the divider. Tested on unit 2 (read-back, IR, sync, relay, display animation). |
 | **2.3** | Dec 2026 | Power level moved onto the heater card as **presets: Boost (High) / Eco (Low)**, like the smart model; the separate Power level entity is gone (kept internally to remember the choice). Switching preset keeps your target temperature. The old "Home" preset is gone. |
 | **2.2** | Dec 2026 | **Low: on time** / **Low: off time** are now settings in Home Assistant (minutes, remembered) instead of substitutions. README: model named (Cosmic Beam 2400 W, item 10031977, non-smart), the remote's Eco button only stops the display animation. |
