@@ -1,11 +1,12 @@
 # Blumfeldt (Klarstein) Cosmic Beam (non-smart, display board "ZD-90F") -> ESPHome thermostat
-# Version 2.4 - board: ESP32-C3 Super Mini
+# Version 2.5 - board: ESP32-C3 Super Mini
 # Full guide, wiring and safety notes: README.md
 #
 # Wiring summary (one U1 leg cut - see README, Step 4):
 #   VDD (+5 V)                        -> 5V        VSS (GND) -> G
 #   R16, U1-side pad                  -> GPIO5     heater relay (white wire) via Q6   + 10k GPIO5 -> G (optional)
 #   cut U1 leg that fed R16           -> 470R -> GPIO10, 910R GPIO10 -> G  U1 "heat" output (read only)
+#                                        (or 3 equal R: 1 leg->GPIO10, 2 in series GPIO10->G)
 #   NTC upper pin (next to C5)        -> GPIO3     heater's own room sensor (listen only)
 #   IR receiver OUT                   -> GPIO6     send remote codes into U1
 #   IR receiver OUT                   -> GPIO7     listen / capture remote codes
@@ -49,7 +50,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: brs-smart-home.cosmic-beam
-    version: "2.4"
+    version: "2.5"
   on_boot:
     - priority: 800
       then:

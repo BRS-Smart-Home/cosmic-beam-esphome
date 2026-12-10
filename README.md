@@ -1,6 +1,6 @@
 # Blumfeldt Cosmic Beam 2400 W (manual, non-smart) → full smart heater with ESPHome
 
-**Version 2.4** · running on two heaters · [Version history](#version-history)
+**Version 2.5** · running on two heaters · [Version history](#version-history)
 
 Convert the **manual, non-smart** (remote-only) Blumfeldt Cosmic Beam **2400 W** ceiling/wall
 infrared heater (item **10031977**) into a **full smart device**: a local Home Assistant
@@ -42,7 +42,7 @@ What you get:
 | | |
 |---|---|
 | **Heater** | Blumfeldt Cosmic Beam 2400 W, non-smart (item 10031977, display board `ZD-90F`) |
-| **Added** | ESP32-C3 Super Mini (~€3) + 2 resistors (a divider, e.g. 470 Ω / 910 Ω) |
+| **Added** | ESP32-C3 Super Mini (~€3) + a divider: 470 Ω + 910 Ω, **or** three equal resistors (e.g. 3 × 910 Ω) |
 | **Modified** | **One** U1 leg cut (the one feeding R16). Everything else is soldered onto existing pads |
 | **Wires** | 5V, GND, relay (GPIO5), U1 read-back (GPIO10), NTC (GPIO3), IR line (GPIO6 + GPIO7) |
 | **In Home Assistant** | Thermostat with **Boost / Eco** presets, display that follows Heat/Off, **display animation on/off + auto off**, estimated power/energy, setup and test tools |
@@ -195,7 +195,7 @@ After switching ON, the LED display shows U1's own **set temperature for ~5 s**,
 | Part | Qty | Notes |
 |---|---|---|
 | ESP32-C3 Super Mini | 1 | Any ESP32-C3 board works; GPIOs below assume the Super Mini |
-| Divider, 2 resistors | 1 pair | **Top** (U1 leg → GPIO10) and **bottom** (GPIO10 → G), bottom ≈ 1.5–2 × top: e.g. **470 Ω + 910 Ω** (used on unit 2), 10 kΩ + 15 kΩ, 1 kΩ + 2 kΩ |
+| Divider | 2 or 3 | **Top** (U1 leg → GPIO10) and **bottom** (GPIO10 → G), bottom ≈ 1.5–2 × top: **470 Ω + 910 Ω** (unit 2), 10 kΩ + 15 kΩ, 1 kΩ + 2 kΩ, **or three equal resistors**: one on top, two in series at the bottom (unit 1: 3 × 910 Ω) |
 | *(optional)* 10 kΩ resistor | 1 | Relay pull-down GPIO5 → G |
 | *(recommended)* 10 kΩ resistor | 1 | In series with the NTC wire (GPIO3), see [limitations](#known-limitations) |
 | Thin silicone wire | | ~10 cm pieces |
@@ -312,12 +312,18 @@ Heater unplugged, ESP **not** on USB.
 | **U1 leg that feeds R16** | wire → **470 Ω → GPIO10**, and **910 Ω GPIO10 → G** | Read U1's heat output |
 
 ```
-U1 leg ── wire ── 470 Ω ──┬── GPIO10
-                          │
-                        910 Ω
-                          │
-                          G
+U1 leg ── wire ── 470 Ω ──┬── GPIO10          or, with three equal resistors:
+                          │                   U1 leg ── wire ── 910 Ω ──┬── GPIO10
+                        910 Ω                                           │
+                          │                                           910 Ω
+                          G                                             │
+                                                                      910 Ω
+                                                                        │
+                                                                        G
 ```
+
+Both give about 3.3 V at GPIO10. Rule for equal resistors: **one on the U1 side, two on
+the G side** (the other way round gives only 1.7 V and the ESP always reads "off").
 
 **Solder the wire to the U1 leg itself** (the upper "shoulder", close to the chip body),
 **not** to the R16 pad: in Step 4 you cut the leg near the PCB, and the tap has to stay on
@@ -454,10 +460,7 @@ switches the heater **Off**. But frequent dropouts make the heater turn off unex
 
 ## Photos
 
-These show the first unit (version 1: no U1 read-back). Version 2 adds the divider:
-a wire from the cut U1 leg, 470 Ω to GPIO10, 910 Ω from GPIO10 to G.
-
-Wire colours used on the first unit:
+Wire colours, the same on both units (version 2):
 
 | Wire | Display board | ESP32-C3 |
 |---|---|---|
@@ -465,10 +468,25 @@ Wire colours used on the first unit:
 | Red | `VDD` (+5 V) | **5V** |
 | Blue | R16, U1-side pad | **GPIO5** |
 | Green | NTC connector upper pin (next to C5) | **GPIO3** |
-| Yellow | IR receiver OUT | **GPIO6** |
-| Orange | IR receiver OUT | **GPIO7** |
+| Orange | IR receiver OUT | **GPIO6 + GPIO7** (bridged with solder at the ESP) |
+| White | cut U1 leg (the one that fed R16) | divider → **GPIO10** |
 
-**Version 2 build (second unit), ESP32-C3 side**: red **5V**, black **G**, green
+(The first unit's version 1 build used a second wire, yellow, for GPIO6; with GPIO6 and
+GPIO7 bridged at the ESP one wire is enough.)
+
+**Unit 1 (living room) upgraded to version 2, display board**: white wire on the cut U1
+leg, blue on R16's U1-side pad, red `VDD`, black `VSS`, green NTC (top right, next to C5),
+orange IR receiver OUT (bottom right).
+
+<img src="photos/10-v2-board-white-wire-u1-leg.jpg" width="320" alt="Display board of unit 1 with the version 2 wires, white wire on the cut U1 leg">
+
+**Unit 1, ESP32-C3 side, divider with three 910 Ω resistors**: white wire → 910 Ω →
+**GPIO10**; GPIO10 → 910 Ω → 910 Ω → **G**. Insulate the joint between the two lower
+resistors (it rests on the back of the board, next to pads 0 and 1).
+
+<img src="photos/09-v2-esp32-c3-divider-3x910.jpg" width="420" alt="ESP32-C3 Super Mini of unit 1 with a divider of three 910 ohm resistors">
+
+**Unit 2 (bedroom), ESP32-C3 side, divider 470 Ω + 910 Ω**: red **5V**, black **G**, green
 **GPIO3** (NTC), dark blue **GPIO5** (relay via R16), orange to the IR receiver OUT with
 **GPIO6 and GPIO7 bridged** with solder, and the read-back divider: the **white** wire from
 the cut U1 leg → **beige 470 Ω** → **GPIO10**, **blue 910 Ω** from **G** to **GPIO10**.
@@ -476,7 +494,7 @@ Insulate the bare resistor legs (Kapton or heat-shrink) and keep them clear of p
 
 <img src="photos/08-v2-esp32-c3-divider.jpg" width="420" alt="ESP32-C3 Super Mini, version 2 wiring with the 470/910 divider on GPIO10">
 
-The photos below are from the first unit (version 1).
+The numbered photos below are from the first unit's version 1 build.
 
 **1. Back of the display board, all wires connected**
 
@@ -685,6 +703,7 @@ wire from the U1 leg to the R16 pad.
 
 | Version | Date | Changes |
 |---|---|---|
+| **2.5** | Dec 2026 | Unit 1 (living room) upgraded to version 2. Divider alternative with **three equal resistors** (1 on the U1 side, 2 in series on the G side; unit 1 uses 3 × 910 Ω). Photos of unit 1's display board with the white U1-leg wire and its 3 × 910 Ω divider; one wire-colour table for both units (GPIO6 + GPIO7 bridged, one orange IR wire). Firmware unchanged apart from the version number. |
 | **2.4** | Dec 2026 | **Display animation** switch on the card (sends the remote's Eco code, `ir_display`), **Animation auto off** with **Animation off after** (default 20 s after the display turns on). **IR test: code / send** to try remote codes from Home Assistant. Eco button decoded: `0xB649` (default `ir_display`). README: "At a glance" summary, remote code table, photo of the version 2 ESP wiring with the divider. Tested on unit 2 (read-back, IR, sync, relay, display animation). |
 | **2.3** | Dec 2026 | Power level moved onto the heater card as **presets: Boost (High) / Eco (Low)**, like the smart model; the separate Power level entity is gone (kept internally to remember the choice). Switching preset keeps your target temperature. The old "Home" preset is gone. |
 | **2.2** | Dec 2026 | **Low: on time** / **Low: off time** are now settings in Home Assistant (minutes, remembered) instead of substitutions. README: model named (Cosmic Beam 2400 W, item 10031977, non-smart), the remote's Eco button only stops the display animation. |
