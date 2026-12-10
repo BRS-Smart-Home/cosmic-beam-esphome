@@ -468,6 +468,16 @@ Wire colours used on the first unit:
 | Yellow | IR receiver OUT | **GPIO6** |
 | Orange | IR receiver OUT | **GPIO7** |
 
+**Version 2 build (second unit), ESP32-C3 side**: red **5V**, black **G**, green
+**GPIO3** (NTC), dark blue **GPIO5** (relay via R16), orange to the IR receiver OUT with
+**GPIO6 and GPIO7 bridged** with solder, and the read-back divider: the **white** wire from
+the cut U1 leg → **beige 470 Ω** → **GPIO10**, **blue 910 Ω** from **G** to **GPIO10**.
+Insulate the bare resistor legs (Kapton or heat-shrink) and keep them clear of pads 8 and 9.
+
+<img src="photos/08-v2-esp32-c3-divider.jpg" width="420" alt="ESP32-C3 Super Mini, version 2 wiring with the 470/910 divider on GPIO10">
+
+The photos below are from the first unit (version 1).
+
 **1. Back of the display board, all wires connected**
 
 <img src="photos/01-board-overview.jpg" width="420" alt="Back of the ZD-90F display board with all six ESP wires soldered">
@@ -675,7 +685,7 @@ wire from the U1 leg to the R16 pad.
 
 | Version | Date | Changes |
 |---|---|---|
-| **2.4** | Dec 2026 | **Display animation** switch on the card (sends the remote's Eco code, `ir_display`), **Animation auto off** with **Animation off after** (default 20 s after the display turns on). **IR test: code / send** to try remote codes from Home Assistant. Eco button decoded: `0xB649` (default `ir_display`). README: "At a glance" summary and remote code table. Tested on unit 2. |
+| **2.4** | Dec 2026 | **Display animation** switch on the card (sends the remote's Eco code, `ir_display`), **Animation auto off** with **Animation off after** (default 20 s after the display turns on). **IR test: code / send** to try remote codes from Home Assistant. Eco button decoded: `0xB649` (default `ir_display`). README: "At a glance" summary, remote code table, photo of the version 2 ESP wiring with the divider. Tested on unit 2 (read-back, IR, sync, relay, display animation). |
 | **2.3** | Dec 2026 | Power level moved onto the heater card as **presets: Boost (High) / Eco (Low)**, like the smart model; the separate Power level entity is gone (kept internally to remember the choice). Switching preset keeps your target temperature. The old "Home" preset is gone. |
 | **2.2** | Dec 2026 | **Low: on time** / **Low: off time** are now settings in Home Assistant (minutes, remembered) instead of substitutions. README: model named (Cosmic Beam 2400 W, item 10031977, non-smart), the remote's Eco button only stops the display animation. |
 | **2.1** | Dec 2026 | Corrected after measuring the second heater: the power board has **one relay**; the yellow wire (Q5/R15) is the **buzzer**, not a low-power relay. Second relay, GPIO4, GPIO1 and `low_power_relays` removed; the R15 leg stays connected so U1 keeps beeping. **Low** now pulses the relay. Read-back divider 470 Ω / 910 Ω (any ~1:2 pair), 1 s debounce on U1's leg. Quiet `setup_guard`. README: power board parts, captured remote codes. |
